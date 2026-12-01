@@ -7,11 +7,26 @@ if (args.length !== 0 && (args.length !== 2 || args[0] !== '--width' || !Number.
   process.exitCode = 1;
 } else {
   const tool = await loadTool();
-  const options = [{ label: 'Development' }, { label: 'Staging' }, { label: 'Production' }];
+  const options = [
+    { label: 'Development', description: 'A workspace for early changes and experiments.' },
+    { label: 'Staging', description: 'A production-like environment for checks before release.' },
+    { label: 'Production', description: 'The live environment used by customers.' },
+  ];
   const samples = [
-    ['TEXT', { question: 'What should this environment be called?' }, ['Preview environment']],
-    ['SINGLE-SELECT', { question: 'Which environment should receive the change?', options }, ['2']],
-    ['MULTI-SELECT', { question: 'Which environments should receive the change?', options, multiSelect: true }, ['1', '2']],
+    ['TEXT', {
+      question: 'What should this environment be called?',
+      details: 'Name a temporary environment for reviewing a feature. This sample creates nothing.',
+    }, ['Preview environment']],
+    ['SINGLE-SELECT', {
+      question: 'Which environment should receive the change?',
+      details: 'Choose one environment for the sample release. Feedback is optional. No changes will be applied.',
+      options,
+    }, ['2']],
+    ['MULTI-SELECT', {
+      question: 'Which environments should receive the change?',
+      details: 'Choose environments independently for the sample release. No changes will be applied.',
+      options, multiSelect: true,
+    }, ['1', '2']],
   ];
   for (const [label, params, keys] of samples) {
     const ctx = ui();
