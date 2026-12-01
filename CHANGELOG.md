@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-01
+
+### Fixed
+
+- Include context and option descriptions in development dialog previews, with regression tests for these details.
+
 ## [0.7.2] - 2026-12-01
 
 ### Fixed
