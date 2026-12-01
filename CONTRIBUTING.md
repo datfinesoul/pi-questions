@@ -30,6 +30,19 @@ No dependency installation or build step is required. To load the working tree w
 pi --no-extensions --extension ./extensions/questions/index.ts
 ```
 
+### Preview dialogs
+
+Run the development-only preview from the repository root:
+
+```sh
+npm run preview
+npm run preview -- --width 40
+```
+
+The command renders text, single-select, and multi-select examples from the current UI code. It requires no Pi installation or dependency installation. Use `--width` with an integer from 20 to 240. The default width is 88 columns.
+
+The preview uses a test host and omits colors. It does not check terminal font appearance, focus behavior, or keyboard integration. Check those in an interactive Pi session. Preview scripts and test helpers are excluded from the published package.
+
 ## Making changes
 
 1. Create a focused branch from `main`.

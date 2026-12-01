@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-01
+
+### Fixed
+
+- Identify the selection mode below each choice question and in the tool-call summary. Use circles for single-select answers and squares for multi-select answers.
+
 ## [0.7.1] - 2026-11-26
 
 ### Fixed

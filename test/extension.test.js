@@ -75,6 +75,31 @@ test('clarification replies reach the model in every input mode without losing s
     assert.equal(result.terminate, undefined);
   }
 });
+test('choice modes stay visible through selection, editing, and resize', async () => {
+  for (const multiSelect of [false, true]) {
+    const ctx = ui();
+    const pending = tool.execute('mode', { question: 'Choose?', options: [{ label: 'A' }], multiSelect }, undefined, undefined, ctx);
+    await tick();
+    const label = multiSelect ? 'Multi-select' : 'Single-select';
+    const empty = multiSelect ? '□' : '○';
+    const filled = multiSelect ? '■' : '●';
+    assert.ok(ctx.component.render(120).join('\n').includes(`1 ${empty} A`));
+    ctx.component.handleInput('1');
+    assert.ok(ctx.component.render(120).join('\n').includes(`1 ${filled} A`));
+    ctx.component.handleInput('2');
+    for (const width of [20, 40, 120, 20]) {
+      const lines = ctx.component.render(width);
+      assert.ok(lines.join('\n').includes(label));
+      assert.ok(lines.every(line => Array.from(line).length <= width));
+      assert.ok(lines.join('\n').includes('Your answer'));
+    }
+    ctx.component.handleInput('escape');
+    ctx.component.handleInput('ctrl+enter');
+    assert.deepEqual((await pending).details.answers.map(answer => answer.value), ['A']);
+    const summary = tool.renderCall({ question: 'Choose?', options: [{ label: 'A' }], multiSelect }, { fg: (_color, text) => text, bold: text => text });
+    assert.ok(summary.text.includes(`[${label.toLowerCase()}]`));
+  }
+});
 test('text questions separate context and label the answer area', async () => {
   for (const details of [undefined, 'Choose the profile you manage.']) {
     const ctx = ui();
@@ -134,23 +159,23 @@ test('number shortcuts toggle answers in both choice modes', async () => {
     await tick();
     let rendered = ctx.component.render(120).join('\n');
     assert.match(rendered, /1-9/);
-    assert.match(rendered, /> 1 ○ Choice 1/);
-    assert.match(rendered, /· ○ Choice 10/);
+    assert.match(rendered, /> 1 [○□] Choice 1/);
+    assert.match(rendered, /· [○□] Choice 10/);
     const custom = multiSelect ? 'Other' : 'Feedback';
-    assert.match(rendered, new RegExp(`· ○ \\[${custom}\\]`));
+    assert.match(rendered, new RegExp(`· ${multiSelect ? '□' : '○'} \\[${custom}\\]`));
     assert.doesNotMatch(rendered, /11 ○/);
     assert.doesNotMatch(rendered, /\[ \]/);
     for (const key of ['0', 'x', '12']) ctx.component.handleInput(key);
     assert.equal(ctx.closes, 0);
     ctx.component.handleInput('9');
-    assert.match(ctx.component.render(120).join('\n'), /9 ● Choice 9/);
+    assert.match(ctx.component.render(120).join('\n'), /9 [●■] Choice 9/);
     ctx.component.handleInput('9');
-    assert.match(ctx.component.render(120).join('\n'), /9 ○ Choice 9/);
+    assert.match(ctx.component.render(120).join('\n'), /9 [○□] Choice 9/);
     ctx.component.handleInput('9');
     ctx.component.handleInput('1');
     rendered = ctx.component.render(120).join('\n');
-    assert.match(rendered, /1 ● Choice 1/);
-    assert.equal(/9 ● Choice 9/.test(rendered), multiSelect);
+    assert.match(rendered, /1 [●■] Choice 1/);
+    assert.equal(/9 [●■] Choice 9/.test(rendered), multiSelect);
     assert.equal(ctx.closes, 0);
     ctx.component.handleInput('ctrl+enter');
     const result = await pending;
@@ -165,14 +190,14 @@ test('Enter on an option row moves to Submit and Enter on Submit sends', async (
     ctx.component.handleInput('enter');
     assert.equal(ctx.closes, 0);
     let rendered = ctx.component.render(120).join('\n');
-    assert.match(rendered, /^> 1 ○ A$/m, 'Enter with no selection stays on the option');
+    assert.match(rendered, /^> 1 [○□] A$/m, 'Enter with no selection stays on the option');
     assert.match(rendered, /Select at least one answer before submitting/);
     assert.doesNotMatch(rendered, /[○●✓] Submit/);
     ctx.component.handleInput('enter');
     assert.equal(ctx.closes, 0, 'Submit without a selection stays open');
     ctx.component.handleInput('1');
     rendered = ctx.component.render(120).join('\n');
-    assert.match(rendered, /1 ● A/);
+    assert.match(rendered, /1 [●■] A/);
     assert.doesNotMatch(rendered, /selected\)/);
     ctx.component.handleInput('enter');
     assert.equal(ctx.closes, 0);

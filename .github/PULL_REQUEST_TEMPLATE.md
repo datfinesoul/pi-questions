@@ -16,3 +16,25 @@ Describe the problem and solution.
 - [ ] `version` in `package.json` is bumped with a matching dated `CHANGELOG.md` section, or the change touches only Markdown that CI skips.
 - [ ] No secrets or private data are included.
 - [ ] The change complies with the Code of Conduct and MIT License.
+
+## Latest dialog previews
+
+<!-- Run `npm run preview` from this repository's current working tree when creating or updating this PR description. Replace each placeholder below with the corresponding generated output. Keep all three samples at the bottom of the description. Do not reuse output from an earlier revision. The development host omits colors and does not replace an interactive Pi check. -->
+
+### Text input
+
+```text
+Paste the latest TEXT sample here.
+```
+
+### Single-select
+
+```text
+Paste the latest SINGLE-SELECT sample here.
+```
+
+### Multi-select
+
+```text
+Paste the latest MULTI-SELECT sample here.
+```

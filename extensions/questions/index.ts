@@ -186,8 +186,8 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 		renderCall(args, theme) {
 			const options = normalizeOptions(args.options as Array<{ label: string; value?: string; description?: string }> | undefined);
 			let text = theme.fg("toolTitle", theme.bold("ask_user_question ")) + theme.fg("muted", args.question);
-			if (args.multiSelect) {
-				text += theme.fg("dim", " [multi-select]");
+			if (options.length > 0) {
+				text += theme.fg("dim", args.multiSelect ? " [multi-select]" : " [single-select]");
 			}
 			if (options.length > 0) {
 				const custom = getOtherLabel(options, args.multiSelect ? "Other" : "Feedback");
