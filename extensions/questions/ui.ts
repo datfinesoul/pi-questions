@@ -46,7 +46,7 @@ export async function askText(ctx: any, question: string, context: string | unde
 			},
 			render(width: number) {
 				const lines: string[] = [];
-				lines.push(truncateToWidth(theme.fg("accent", "─".repeat(width)), width));
+				lines.push(truncateToWidth(theme.fg("accent", "╭" + "─".repeat(Math.max(0, width - 1))), width));
 				addWrapped(lines, theme.fg("text", ` ${question}`), width);
 				if (context) {
 					lines.push("");
@@ -56,7 +56,7 @@ export async function askText(ctx: any, question: string, context: string | unde
 				addWrapped(lines, theme.fg("accent", "Your answer"), width);
 				lines.push(...editor.render(width).map((line) => truncateToWidth(line, width)));
 				lines.push(truncateToWidth(theme.fg("dim", "Enter submit • Esc cancel"), width));
-				lines.push(truncateToWidth(theme.fg("accent", "─".repeat(width)), width));
+				lines.push(truncateToWidth(theme.fg("accent", "╰" + "─".repeat(Math.max(0, width - 1))), width));
 				return lines;
 			},
 		};
@@ -251,7 +251,7 @@ export async function askChoice(
 			const lines: string[] = [];
 			const add = (text: string) => lines.push(truncateToWidth(text, width));
 
-			add(theme.fg("accent", "─".repeat(width)));
+			add(theme.fg("accent", "╭" + "─".repeat(Math.max(0, width - 1))));
 			addWrapped(lines, theme.fg("text", ` ${question}`), width);
 			addWrapped(lines, theme.fg("accent", theme.bold(single
 				? " Single-select — Choose one option. Optional feedback can accompany it or stand alone."
@@ -311,7 +311,7 @@ export async function askChoice(
 				add(theme.fg("dim", ` ↑↓ navigate • 1-9/${theme.bold("SPACE")} ${action} • Enter Submit/Other • Esc cancel`));
 			}
 
-			add(theme.fg("accent", "─".repeat(width)));
+			add(theme.fg("accent", "╰" + "─".repeat(Math.max(0, width - 1))));
 			cachedLines = lines;
 			cachedWidth = width;
 			return lines;

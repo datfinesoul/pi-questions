@@ -5,7 +5,7 @@ import { Type } from "typebox";
 import type { AskUserQuestionMode, AskUserQuestionResultDetails } from "./types.ts";
 import { askText, askChoice } from "./ui.ts";
 import { normalizeOptions, getOtherLabel, cancelledResult, unavailableResult, buildResult, withUILock } from "../../src/questions.ts";
-import { CONFIRMATION_GUIDELINES, installRuleBlock, readConfig, writeConfig } from "../../src/decision-rule.ts";
+import { CONTEXT_FRAME_GUIDELINE, CONFIRMATION_GUIDELINES, installRuleBlock, readConfig, writeConfig } from "../../src/decision-rule.ts";
 
 const RULE_YES = "Yes";
 const RULE_NO = "No";
@@ -126,6 +126,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			"Ask exactly one question per tool call.",
 			...CONFIRMATION_GUIDELINES,
 			"Before the ask_user_question call, write one short message with the context the user needs to decide. State the facts, the trade-off, and any constraint. This message does not replace the tool call.",
+			CONTEXT_FRAME_GUIDELINE,
 			"Keep the question and choices short, and refer to that message by a named subject. Do not rely only on positions such as 'option 2 above'. The question and choices must still make sense when the message has scrolled away.",
 			"Treat an answer as authorization only for the action explicitly asked about. Selecting an approach does not by itself authorize its execution. Cancellation, unavailable UI, and empty text do not imply approval.",
 			"If the user replies with a question or asks for clarification, answer it in prose and end the turn. For clarification replies, do not repeat or rephrase the pending decision in that turn, and wait for the user's next message.",

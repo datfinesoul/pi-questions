@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { RULE_END, RULE_START, buildRuleBlock, parseConfig, upsertRuleBlock } from "../src/decision-rule.ts";
+import { CONTEXT_FRAME_GUIDELINE, RULE_END, RULE_START, buildRuleBlock, parseConfig, upsertRuleBlock } from "../src/decision-rule.ts";
 import { loadExtension } from "./helpers/extension.js";
 
 async function project(seed = {}) {
@@ -74,6 +74,7 @@ test("the decision rule limits interruptions and preserves clarification and can
     "Follow any separate access or approval requirements.",
     "Do not list open decisions as prose, except as allowed below.",
     "Write one short message before the tool call with the context the user needs to decide. It does not replace the tool call.",
+    CONTEXT_FRAME_GUIDELINE,
     "Ask one question per tool call.",
     "Give options when the choices are known.",
     "If the user replies with a question or asks for clarification, answer it in prose and end the turn.",

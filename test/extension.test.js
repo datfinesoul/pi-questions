@@ -23,6 +23,9 @@ test('tool guidance puts decision context before the call and keeps references c
   const guidance = tool.promptGuidelines.join('\n');
   assert.match(guidance, /Before the ask_user_question call, write one short message with the context the user needs to decide\./);
   assert.match(guidance, /This message does not replace the tool call\./);
+  assert.ok(guidance.includes('**╭─ ◇ Context for the next question**'));
+  assert.ok(guidance.includes('**╰─ Your choice follows below ↓**'));
+  assert.match(guidance, /Keep this frame outside the tool call and its details field/);
   assert.match(guidance, /Keep the question and choices short, and refer to that message by a named subject\./);
   assert.match(guidance, /Do not rely only on positions/);
   assert.match(guidance, /must still make sense when the message has scrolled away/);
@@ -89,6 +92,8 @@ test('choice modes stay visible through selection, editing, and resize', async (
     ctx.component.handleInput('2');
     for (const width of [20, 40, 120, 20]) {
       const lines = ctx.component.render(width);
+      assert.equal(lines[0], '╭' + '─'.repeat(width - 1));
+      assert.equal(lines.at(-1), '╰' + '─'.repeat(width - 1));
       assert.ok(lines.join('\n').includes(label));
       assert.ok(lines.every(line => Array.from(line).length <= width));
       assert.ok(lines.join('\n').includes('Your answer'));
@@ -107,8 +112,8 @@ test('text questions separate context and label the answer area', async () => {
     const pending = tool.execute('text-layout', { question: 'Which profile?', details }, controller.signal, undefined, ctx);
     await tick();
     const lines = ctx.component.render(80);
-    assert.equal(lines[0], "─".repeat(80));
-    assert.equal(lines.at(-1), "─".repeat(80));
+    assert.equal(lines[0], '╭' + '─'.repeat(79));
+    assert.equal(lines.at(-1), '╰' + '─'.repeat(79));
     const expected = details
       ? [' Which profile?', '', ` ${details}`, '', 'Your answer']
       : [' Which profile?', '', 'Your answer'];
