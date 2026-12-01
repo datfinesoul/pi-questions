@@ -23,6 +23,9 @@ test('tool guidance puts decision context before the call and keeps references c
   const guidance = tool.promptGuidelines.join('\n');
   assert.match(guidance, /Before the ask_user_question call, write one short message with the context the user needs to decide\./);
   assert.match(guidance, /This message does not replace the tool call\./);
+  assert.ok(guidance.includes('**╭─ ◇ Context for the next question**'));
+  assert.ok(guidance.includes('**╰─ Your choice follows below ↓**'));
+  assert.match(guidance, /Keep this frame outside the tool call and its details field/);
   assert.match(guidance, /Keep the question and choices short, and refer to that message by a named subject\./);
   assert.match(guidance, /Do not rely only on positions/);
   assert.match(guidance, /must still make sense when the message has scrolled away/);

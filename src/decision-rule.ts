@@ -20,6 +20,8 @@ export const CONFIRMATION_GUIDELINES = [
   "Follow any separate access or approval requirements.",
 ] as const;
 
+export const CONTEXT_FRAME_GUIDELINE = 'Frame the context message with "**╭─ ◇ Context for the next question**" on its own line above the context and "**╰─ Your choice follows below ↓**" on its own line below it. Put a blank line between each label and the context. Keep this frame outside the tool call and its details field.';
+
 const RULE_LINES = [
   RULE_START,
   "## Decision questions",
@@ -28,6 +30,7 @@ const RULE_LINES = [
   ...CONFIRMATION_GUIDELINES,
   "Do not list open decisions as prose, except as allowed below.",
   "Write one short message before the tool call with the context the user needs to decide. It does not replace the tool call.",
+  CONTEXT_FRAME_GUIDELINE,
   "Ask one question per tool call.",
   "Give options when the choices are known.",
   "If the user replies with a question or asks for clarification, answer it in prose and end the turn.",

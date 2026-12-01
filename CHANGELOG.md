@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-01
+
+### Changed
+
+- Instruct the assistant to frame context before a question with labeled opening and closing lines. Keep the frame outside the question dialog.
+
 ## [0.7.3] - 2026-12-01
 
 ### Fixed
