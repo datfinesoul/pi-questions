@@ -253,6 +253,9 @@ export async function askChoice(
 
 			add(theme.fg("accent", "─".repeat(width)));
 			addWrapped(lines, theme.fg("text", ` ${question}`), width);
+			addWrapped(lines, theme.fg("accent", theme.bold(single
+				? " Single-select — Choose one option. Optional feedback can accompany it or stand alone."
+				: " Multi-select — Choose one or more answers.")), width);
 			if (context) {
 				lines.push("");
 				addWrapped(lines, theme.fg("muted", ` ${context}`), width);
@@ -280,14 +283,14 @@ export async function askChoice(
 				if (item.isOther) {
 					const other = selected.get("other");
 					const opened = Boolean(other) || editMode;
-					const marker = opened ? theme.fg("success", "●") : theme.fg("dim", "○");
+					const marker = opened ? theme.fg("success", single ? "●" : "■") : theme.fg("dim", single ? "○" : "□");
 					const suffix = other ? ` — ${other.label}` : "";
 					add(`${prefix}${number} ${marker} ${theme.fg("text", `${item.label}${suffix}`)}`);
 					continue;
 				}
 
 				const checked = selected.has(item.id);
-				const marker = checked ? theme.fg("success", "●") : theme.fg("dim", "○");
+				const marker = checked ? theme.fg("success", single ? "●" : "■") : theme.fg("dim", single ? "○" : "□");
 				add(`${prefix}${number} ${marker} ${theme.fg("text", item.label)}`);
 				if (item.description) {
 					addWrapped(lines, theme.fg("muted", item.description), width, "     ");

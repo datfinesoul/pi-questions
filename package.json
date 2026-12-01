@@ -1,6 +1,6 @@
 {
   "name": "@datfinesoul/pi-questions",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "A Pi extension that asks focused questions with text, single-select, and multi-select answers.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
@@ -16,6 +16,7 @@
   "scripts": {
     "test": "node --test",
     "check": "node --test",
+    "preview": "node scripts/preview.mjs",
     "pack:check": "node scripts/pack-check.mjs"
   },
   "pi": { "extensions": ["./extensions/questions/index.ts"] },
