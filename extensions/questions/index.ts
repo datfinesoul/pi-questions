@@ -114,7 +114,10 @@ const AskUserQuestionParams = Type.Object({
 	),
 });
 
+import { registerConfigurationGuidance } from "../../src/configuration-guidance.ts";
+
 export default function askUserQuestion(pi: ExtensionAPI) {
+  registerConfigurationGuidance(pi, import.meta.url);
 	pi.registerTool({
 		name: "ask_user_question",
 		label: "ask_user_question",

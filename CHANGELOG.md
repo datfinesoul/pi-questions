@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-02
+
+### Added
+
+- Agent guidance directs configuration changes to the installed README and preserves existing approval requirements.
+
 ## [0.8.1] - 2026-12-01
 
 ### Changed

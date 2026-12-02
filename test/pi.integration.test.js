@@ -23,7 +23,7 @@ test("installed Pi: tool registration, all answers, cancellation, and resize", {
     on(event) { events.push(event); return () => {}; },
   });
   assert.equal(tool.name, "ask_user_question");
-  assert.deepEqual(events, ["session_start"]);
+  assert.deepEqual(events, ["before_agent_start", "session_start"]);
   assert.equal(tool.exposure, "model-only");
   assert.ok(tool.promptGuidelines.some(line => line.includes("answer it in prose and end the turn")));
   const options = [{ label: "First", value: "first", description: "A longer description that wraps on narrow terminals." }];
