@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-01
+
+### Changed
+
+- Add a required-check CI gate that permits documentation-only pull requests without tests or version bumps.
+
 ## [0.8.0] - 2026-12-01
 
 ### Changed
