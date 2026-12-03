@@ -182,7 +182,9 @@ npm test
 npm run pack:check
 ```
 
-Use `pnpm test` and `pnpm run pack:check` with pnpm. The deterministic tests use dependency-free host doubles and Node.js type stripping. Set `PI_CODING_AGENT_ENTRY` to an installed Pi `dist/index.js` to enable tests with real host modules. Without that variable, the installed-Pi test reports a skip.
+Use `pnpm test` and `pnpm run pack:check` with pnpm. The deterministic tests use dependency-free host doubles and Node.js type stripping. Set `PI_CODING_AGENT_ENTRY` to an installed Pi `dist/index.js` to enable tests with real host modules. Without that variable, installed-Pi tests and real-component preview tests report skips. Lightweight unit tests remain dependency-free.
+
+`npm run preview` requires `PI_CODING_AGENT_ENTRY` and renders all four samples with the installed Pi UI components. Each invocation loads current working-tree code, so preview generation needs no `/reload`. Missing Pi setup stops generation. For live terminal checks, run `/reload` after the final extension edits. See [Preview dialogs](CONTRIBUTING.md#preview-dialogs) for commands and PR requirements.
 
 Manual checks remain necessary. Run `/reload`, then test the startup offer, text, both choice modes, custom text, one option with custom text, cancellation, terminal resizing, and focus with your terminal and theme. Check all three startup choices and Escape in a disposable project. Test the optional retry with an unmatched question announcement and verify that a second omission produces a warning, not another retry. Check regular and fullscreen modes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
