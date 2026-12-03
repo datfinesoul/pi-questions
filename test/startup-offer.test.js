@@ -1,0 +1,37 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { loadRuntime } from './helpers/extension.js';
+const { createStartupOffer, OFFER_TITLE, OFFER_PARAGRAPHS, OFFER_CHOICES, OFFER_HINT } = await loadRuntime('../src/startup-offer.ts');
+
+test('startup offer keeps the approved wording and three simple choices', () => {
+  assert.equal(OFFER_TITLE, 'Set up decision questions for this project?');
+  assert.deepEqual(OFFER_PARAGRAPHS, [
+    'Adds decision-question guidance to `AGENTS.md`.',
+    'Models that follow guidance reliably may not need a retry. For models that miss questions, one retry offers another chance but uses an extra model response when triggered.',
+  ]);
+  assert.deepEqual(OFFER_CHOICES, ['Yes', 'Yes, with one retry', 'No']);
+  assert.equal(OFFER_HINT, 'Enter selects an option. Escape leaves the decision open and offers again next session.');
+});
+
+test('startup offer respects injected selection keybindings and bounds navigation', () => {
+  let answer;
+  const component = createStartupOffer({ requestRender() {} }, { fg: (_color, text) => text, bold: text => text },
+    { matches: (data, action) => data === action }, value => { answer = value; });
+  component.handleInput('tui.select.up');
+  component.handleInput('tui.select.confirm');
+  assert.equal(answer, 'Yes');
+  for (let i = 0; i < 5; i++) component.handleInput('tui.select.down');
+  component.handleInput('tui.select.confirm');
+  assert.equal(answer, 'No');
+  component.handleInput('tui.select.cancel');
+  assert.equal(answer, undefined);
+});
+
+test('PR template requires fresh startup and all three question previews', async () => {
+  const template = await readFile(new URL('../.github/PULL_REQUEST_TEMPLATE.md', import.meta.url), 'utf8');
+  assert.match(template, /Keep all four samples/);
+  for (const label of ['STARTUP-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT']) {
+    assert.ok(template.includes(`latest ${label} sample`));
+  }
+});

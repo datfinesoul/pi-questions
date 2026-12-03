@@ -32,16 +32,19 @@ pi --no-extensions --extension ./extensions/questions/index.ts
 
 ### Preview dialogs
 
-Run the development-only preview from the repository root:
+Set `PI_CODING_AGENT_ENTRY` to the absolute path of your installed Pi `dist/index.js`. Run the development-only preview from the repository root:
 
 ```sh
+export PI_CODING_AGENT_ENTRY=/absolute/path/to/pi-coding-agent/dist/index.js
 npm run preview
 npm run preview -- --width 40
 ```
 
-The command renders text, single-select, and multi-select examples from the current UI code. It requires no Pi installation or dependency installation. Use `--width` with an integer from 20 to 240. The default width is 88 columns.
+The command renders the startup offer and text, single-select, and multi-select examples from the current UI code. Include all four current samples when you create or update a pull request description. It requires an installed Pi and uses that installation's real UI components, including the text editor. Missing or invalid setup stops preview generation instead of using substitute components. Use `--width` with an integer from 20 to 240. The default width is 88 columns.
 
-The preview uses a test host and omits colors. It does not check terminal font appearance, focus behavior, or keyboard integration. Check those in an interactive Pi session. Preview scripts and test helpers are excluded from the published package.
+Each command loads the current working-tree extension in a fresh process. `/reload` is not required for preview generation. The output omits colors and terminal control markers but preserves the real component layout.
+
+Generated previews do not check terminal font appearance, focus behavior, or keyboard integration. For those checks, run `/reload` after the final extension edits and test in an interactive Pi session. Report these live checks separately in the PR. Preview scripts and test helpers are excluded from the published package.
 
 ## Making changes
 
