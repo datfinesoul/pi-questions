@@ -91,18 +91,25 @@ The extension creates the file and keeps unknown keys. A missing file means the 
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `decisionRule` | `"on"` or `"off"` | `"on"` records an accepted offer and keeps the rule block in `AGENTS.md` current. `"off"` records a decline and stops later offers. |
+| `decisionRule` | `"on"`, `"recover"`, or `"off"` | `"on"` maintains the rule in `AGENTS.md`. `"recover"` also permits one corrective response for an announced question without a tool call. `"off"` stops rule maintenance, retries, and later offers. |
 
 Any other value is invalid. The extension reports it with a warning, then offers the rule again.
 
 ### Accept or decline the rule
 
-The first interactive session in a project asks whether to register a decision-question rule. The offer arrives before a model turn, so the model does not ask it.
+The first eligible interactive session asks: **Set up decision questions for this project?** The offer arrives before a model turn, so the model does not ask it.
 
-- Accept: the extension adds the rule block to `AGENTS.md` in the working directory and records `"on"`. When the block is already there and current, the extension changes nothing and says so. No reload is needed in that case.
-- Decline: the extension records `"off"` and does not ask again.
-- Dismiss with Escape: the extension records nothing and writes nothing. The next session start asks again.
-- No dialog-capable UI, or an untrusted project: the extension writes nothing and records nothing. Start an interactive session in a trusted project to get the offer.
+> Adds decision-question guidance to `AGENTS.md`.
+>
+> Models that follow guidance reliably may not need a retry. For models that miss questions, one retry offers another chance but uses an extra model response when triggered.
+
+- **Yes:** Add the rule block to `AGENTS.md` and record `"on"`. A current block needs no changes or reload.
+- **Yes, with one retry:** Add the same rule block and record `"recover"`. Permit one corrective response when the assistant announces a question without a tool call.
+- **No:** Record `"off"` and stop later offers. Leave any existing rule block in place.
+- **Escape:** Record nothing and write nothing. Offer again at the next eligible session start.
+- **No interactive terminal UI, or an untrusted project:** Write nothing and record nothing. Start an interactive session in a trusted project to get the offer.
+
+Existing `"on"` and `"off"` decisions retain their meanings and do not cause a new offer. All three choices leave the question tool registered.
 
 The configuration file is the only record of the decision. A rule block that is already in `AGENTS.md` does not skip the offer. An accept reuses that block and writes no duplicate.
 
@@ -110,7 +117,7 @@ Pi loads context files at session start and on `/reload`. The extension shows a 
 
 ### Change the decision
 
-Set `decisionRule` to the other value, or delete the field, to change the outcome.
+Set `decisionRule` to `"on"`, `"recover"`, or `"off"` to change the mode. Delete the field to offer the three choices again. Run `/reload` after configuration changes.
 
 ```json
 {
@@ -140,17 +147,23 @@ The block lives in `AGENTS.md` in the working directory. Pi loads a context file
 
 The extension registers one model-only tool and opens a custom component in interactive terminal sessions. RPC, JSON, and print sessions return `unavailable` without opening a dialog.
 
-On `session_start`, the extension reads the project configuration. It offers the decision-question rule when the project has no decision and no rule block yet. It then writes the block, records the decision, and shows a notification. When the decision is `"on"`, it keeps the owned block current. It writes one project configuration file and one marked block in `AGENTS.md`. It starts no background process and sends no network request.
+On `session_start`, the extension reads the project configuration. It offers the decision-question rule when the project has no decision and no rule block yet. It then writes the block, records the decision, and shows a notification. When the decision is `"on"` or `"recover"`, it keeps the owned block current. It writes one project configuration file and one marked block in `AGENTS.md`. It starts no background process. The optional retry can cause one additional model request through Pi.
 
 Results contain model-facing text and structured `details`: `status`, `question`, `context`, `mode`, `answers`, and an optional `message`. Status is `answered`, `cancelled`, or `unavailable`. Answers contain a type, label, and value. Listed options also include a one-based index. Choice answers retain option order, followed by custom text. A single-select answer contains at most one listed option, and it can also include custom text.
 
 Model-facing text separates custom replies from listed selections, including results that mix both. The `answered` status means the user submitted input, not necessarily a decision.
 
+With `decisionRule: "recover"`, the extension observes live assistant turns and attempted question calls. At `agent_before_settle`, a pending announcement permits one extension-authored correction and continuation. The correction is not a human answer or authorization. It does not delete or rewrite the assistant response.
+
+Detection requires the complete context frame at the end of assistant text. It ignores fenced examples, blockquotes, user messages, and thinking. It does not detect every informal promise or decide whether the assistant should ask a question. Both guidance and retry depend on model compliance.
+
+The retry budget resets for new user input. A successful question call clears the pending announcement. Cancellation, unavailable UI, and failed attempted calls suppress retries for the remaining interaction. Aborted or failed boundaries, an inactive tool, and non-interactive or untrusted sessions cannot request recovery. If the corrective response still omits the call, the extension warns and stops retrying. Retry state is not restored from historical session messages after reload or tree navigation. The retry requires Pi's actionable `agent_before_settle` boundary, available in Pi 1.7.0.
+
 A shared process-level lock serializes dialogs with other extensions that use `__piSharedUiLock`. An active abort closes the dialog and releases its listener and lock. An aborted queued call waits for earlier dialogs before it returns cancellation. It does not open a dialog.
 
 The extension returns answers to the model through ordinary tool results, which Pi can store in the session. Do not enter secrets. Cancellation is not an authorization policy. This extension is not a security boundary.
 
-Choice rendering caches by terminal width. Keys 1–9 reach the first nine rows only. Up and Down stop at the first and last rows. Large choice lists have no explicit scrolling or filtering. The extension collects one question per call. Prompt guidance does not enforce question count, the context message, or recommendation order.
+Choice rendering caches by terminal width. Keys 1–9 reach the first nine rows only. Up and Down stop at the first and last rows. Large choice lists have no explicit scrolling or filtering. The extension collects one question per call. Prompt guidance does not enforce question count, the context message, or recommendation order. The optional retry only detects the specific unmatched-frame case.
 
 ### Attribution
 
@@ -171,7 +184,7 @@ npm run pack:check
 
 Use `pnpm test` and `pnpm run pack:check` with pnpm. The deterministic tests use dependency-free host doubles and Node.js type stripping. Set `PI_CODING_AGENT_ENTRY` to an installed Pi `dist/index.js` to enable tests with real host modules. Without that variable, the installed-Pi test reports a skip.
 
-Manual checks remain necessary. Run `/reload`, then test text, both choice modes, custom text, one option with custom text, cancellation, terminal resizing, and focus with your terminal and theme. Check regular and fullscreen modes. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Manual checks remain necessary. Run `/reload`, then test the startup offer, text, both choice modes, custom text, one option with custom text, cancellation, terminal resizing, and focus with your terminal and theme. Check all three startup choices and Escape in a disposable project. Test the optional retry with an unmatched question announcement and verify that a second omission produces a warning, not another retry. Check regular and fullscreen modes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

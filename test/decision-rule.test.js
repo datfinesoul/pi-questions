@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { CONTEXT_FRAME_GUIDELINE, RULE_END, RULE_START, buildRuleBlock, parseConfig, upsertRuleBlock } from "../src/decision-rule.ts";
-import { loadExtension } from "./helpers/extension.js";
+import { loadExtension, loadRuntime } from "./helpers/extension.js";
+const { OFFER_TITLE, OFFER_PARAGRAPHS, OFFER_CHOICES, OFFER_HINT } = await loadRuntime('../src/startup-offer.ts');
 
 async function project(seed = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-questions-"));
@@ -20,7 +21,7 @@ function host(cwd, overrides = {}) {
   const notes = [];
   const prompts = [];
   const statuses = [];
-  return {
+  const ctx = {
     hasUI: true,
     mode: "tui",
     cwd,
@@ -39,6 +40,19 @@ function host(cwd, overrides = {}) {
     statuses,
     ...overrides,
   };
+  ctx.ui.custom = async (factory) => {
+    const choice = await ctx.ui.select([OFFER_TITLE, ...OFFER_PARAGRAPHS, OFFER_HINT].join('\n'), OFFER_CHOICES);
+    let answer;
+    const component = factory({ requestRender() {} }, { fg: (_color, text) => text, bold: text => text }, {}, value => { answer = value; });
+    const index = OFFER_CHOICES.indexOf(choice);
+    if (index < 0) component.handleInput('escape');
+    else {
+      for (let i = 0; i < index; i++) component.handleInput('down');
+      component.handleInput('enter');
+    }
+    return answer;
+  };
+  return ctx;
 }
 
 const { handlers } = await loadExtension();
@@ -101,7 +115,7 @@ test("configuration parsing keeps unknown keys and reports invalid values", () =
   assert.equal(parseConfig("").error, undefined);
   assert.match(parseConfig("{oops").error, /not valid JSON/);
   assert.match(parseConfig("[]").error, /JSON object/);
-  assert.match(parseConfig('{"decisionRule":"maybe"}').error, /"on" or "off"/);
+  assert.match(parseConfig('{"decisionRule":"maybe"}').error, /"on", "recover", or "off"/);
 });
 
 test("an accepted offer writes the block and records the decision", async () => {
@@ -110,9 +124,9 @@ test("an accepted offer writes the block and records the decision", async () => 
   await start(ctx);
 
   assert.equal(ctx.prompts.length, 1);
-  assert.match(ctx.prompts[0].details, /saves your Yes or No answer for this project\. If you press Escape, it asks again at the next session start\./);
-  assert.match(ctx.prompts[0].details, /edit decisionRule in \.pi\/questions\.json/);
-  assert.match(ctx.prompts[0].details, /delete that file to see this prompt again/);
+  assert.equal(ctx.prompts[0].title, OFFER_TITLE);
+  assert.deepEqual(ctx.prompts[0].options, ['Yes', 'Yes, with one retry', 'No']);
+  assert.equal(ctx.prompts[0].details, [...OFFER_PARAGRAPHS, OFFER_HINT].join('\n'));
   assert.equal((await readFile(join(cwd, "AGENTS.md"), "utf8")).startsWith("# Project\n\n"), true);
   assert.match(await readFile(join(cwd, "AGENTS.md"), "utf8"), /ask_user_question/);
   assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on" });
@@ -242,7 +256,7 @@ test("an invalid configuration is reported before the offer", async () => {
   const ctx = host(cwd);
   await start(ctx);
 
-  assert.match(ctx.notes[0].message, /decisionRule must be "on" or "off"/);
+  assert.match(ctx.notes[0].message, /decisionRule must be "on", "recover", or "off"/);
   assert.equal(ctx.notes[0].level, "warning");
   assert.equal(ctx.prompts.length, 1);
   assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on" });
@@ -258,4 +272,24 @@ test("a damaged marker pair reports a warning and records nothing", async () => 
   assert.match(ctx.notes[0].message, /one decision-rule marker but not the other/);
   assert.equal(existsSync(join(cwd, ".pi", "questions.json")), false);
   assert.equal(await readFile(join(cwd, "AGENTS.md"), "utf8"), `# Project\n${RULE_START}\n`);
+});
+
+test('the retry choice is recorded and maintained without another offer', async () => {
+  const cwd = await project({ '.pi/questions.json': '{"other":1}' });
+  const ctx = host(cwd, { ui: { notify: () => {}, select: async () => 'Yes, with one retry' } });
+  await start(ctx);
+  assert.deepEqual(await readConfigFile(cwd), { other: 1, decisionRule: 'recover' });
+  assert.equal(await readFile(join(cwd, 'AGENTS.md'), 'utf8'), `${buildRuleBlock()}\n`);
+  const again = host(cwd);
+  await start(again);
+  assert.equal(again.prompts.length, 0);
+  assert.equal((await readConfigFile(cwd)).decisionRule, 'recover');
+});
+
+test('RPC startup does not open a terminal offer or record a decision', async () => {
+  const cwd = await project();
+  const ctx = host(cwd, { mode: 'rpc' });
+  await start(ctx);
+  assert.equal(ctx.prompts.length, 0);
+  assert.equal(existsSync(join(cwd, '.pi/questions.json')), false);
 });

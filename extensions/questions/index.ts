@@ -7,11 +7,9 @@ import { askText, askChoice } from "./ui.ts";
 import { normalizeOptions, getOtherLabel, cancelledResult, unavailableResult, buildResult, withUILock } from "../../src/questions.ts";
 import { CONTEXT_FRAME_GUIDELINE, CONFIRMATION_GUIDELINES, installRuleBlock, readConfig, writeConfig } from "../../src/decision-rule.ts";
 
-const RULE_YES = "Yes";
-const RULE_NO = "No";
-const RULE_QUESTION = "Register a decision-question rule in AGENTS.md?";
-const RULE_DETAILS =
-	"The extension saves your Yes or No answer for this project. If you press Escape, it asks again at the next session start. Yes adds a marked rule block to AGENTS.md. Later, edit decisionRule in .pi/questions.json to change the answer, or delete that file to see this prompt again.";
+import { offerDecisionRule } from "../../src/startup-offer.ts";
+import { registerQuestionRecovery } from "../../src/question-recovery.ts";
+import type { DecisionRule } from "../../src/decision-rule.ts";
 const STATUS_KEY = "pi-questions";
 const RELOAD_STATUS = "Run /reload to load the decision rule";
 
@@ -22,13 +20,13 @@ function reportInvalidBlock(ctx: ExtensionContext, path: string) {
 	);
 }
 
-async function applyDecisionRule(ctx: ExtensionContext, announceUnchanged: boolean) {
+async function applyDecisionRule(ctx: ExtensionContext, announceUnchanged: boolean, decision: DecisionRule) {
 	const result = await installRuleBlock(ctx.cwd);
 	if (result.action === "invalid") {
 		reportInvalidBlock(ctx, result.path);
 		return;
 	}
-	await writeConfig(ctx.cwd, { decisionRule: "on" });
+	await writeConfig(ctx.cwd, { decisionRule: decision });
 	if (result.action === "unchanged") {
 		if (announceUnchanged) {
 			ctx.ui.notify(`The decision rule is already in ${result.path}. No reload is needed.`, "info");
@@ -44,7 +42,7 @@ async function applyDecisionRule(ctx: ExtensionContext, announceUnchanged: boole
 
 // Offer the rule once per project, then keep the extension-owned block current.
 async function reconcileDecisionRule(ctx: ExtensionContext) {
-	if (!ctx.hasUI) return;
+	if (!ctx.hasUI || ctx.mode !== "tui") return;
 	if (typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted() === false) return;
 
 	// A reached session start means the rule from the last reload is loaded.
@@ -58,23 +56,23 @@ async function reconcileDecisionRule(ctx: ExtensionContext) {
 	const state = config.settings.decisionRule;
 	if (state === "off") return;
 
-	if (state === "on") {
-		await applyDecisionRule(ctx, false);
+	if (state === "on" || state === "recover") {
+		await applyDecisionRule(ctx, false, state);
 		return;
 	}
 
 	// The configuration file is the only record of the decision. A rule block that
 	// is already in the file means an accept writes nothing, not that the offer is
 	// skipped.
-	// Use select, not confirm: confirm reports Escape as false, so a dismissed
-	// dialog would look like an explicit No. Only an explicit answer is saved.
-	const choice = await withUILock(() => ctx.ui.select(`${RULE_QUESTION}\n${RULE_DETAILS}`, [RULE_YES, RULE_NO]));
-	if (choice !== RULE_YES && choice !== RULE_NO) return;
-	if (choice === RULE_NO) {
+	// The choice dialog distinguishes Escape from No. Only an explicit answer
+	// is saved.
+	const choice = await withUILock(() => offerDecisionRule(ctx));
+	if (choice !== "Yes" && choice !== "Yes, with one retry" && choice !== "No") return;
+	if (choice === "No") {
 		await writeConfig(ctx.cwd, { decisionRule: "off" });
 		return;
 	}
-	await applyDecisionRule(ctx, true);
+	await applyDecisionRule(ctx, true, choice === "Yes, with one retry" ? "recover" : "on");
 }
 
 const OptionSchema = Type.Object({
@@ -118,6 +116,7 @@ import { registerConfigurationGuidance } from "../../src/configuration-guidance.
 
 export default function askUserQuestion(pi: ExtensionAPI) {
   registerConfigurationGuidance(pi, import.meta.url);
+  registerQuestionRecovery(pi);
 	pi.registerTool({
 		name: "ask_user_question",
 		label: "ask_user_question",

@@ -9,7 +9,7 @@ test('development preview renders all modes at default and narrow widths', () =>
   for (const width of [88, 40, 20]) {
     const result = run('--width', String(width));
     assert.equal(result.status, 0, result.stderr);
-    for (const label of ['TEXT', 'SINGLE-SELECT', 'MULTI-SELECT']) assert.ok(result.stdout.includes(label));
+    for (const label of ['STARTUP-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT']) assert.ok(result.stdout.includes(label));
     for (const marker of ['○', '●', '□', '■']) assert.ok(result.stdout.includes(marker));
     assert.ok(result.stdout.split('\n').every(line => Array.from(line).length <= width));
     assert.equal(result.stdout, run('--width', String(width)).stdout);

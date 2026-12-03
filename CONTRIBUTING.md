@@ -39,7 +39,7 @@ npm run preview
 npm run preview -- --width 40
 ```
 
-The command renders text, single-select, and multi-select examples from the current UI code. It requires no Pi installation or dependency installation. Use `--width` with an integer from 20 to 240. The default width is 88 columns.
+The command renders the startup offer and text, single-select, and multi-select examples from the current UI code. Include all four current samples when you create or update a pull request description. It requires no Pi installation or dependency installation. Use `--width` with an integer from 20 to 240. The default width is 88 columns.
 
 The preview uses a test host and omits colors. It does not check terminal font appearance, focus behavior, or keyboard integration. Check those in an interactive Pi session. Preview scripts and test helpers are excluded from the published package.
 

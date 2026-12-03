@@ -6,11 +6,21 @@ const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).t
 const tui = dataUrl(`
 export const Key = { up: 'up', down: 'down', enter: 'enter', escape: 'escape', space: 'space' };
 export const matchesKey = (data, key) => data === key;
+export const isKeyRelease = () => false;
 export const truncateToWidth = (text, width) => Array.from(text).slice(0, width).join('');
 export const wrapTextWithAnsi = (text, width) => {
   const chars = Array.from(text), lines = [];
-  for (let i = 0; i < chars.length; i += Math.max(1, width)) lines.push(chars.slice(i, i + Math.max(1, width)).join(''));
-  return lines.length ? lines : [''];
+  const size = Math.max(1, width);
+  while (chars.length > size) {
+    let end = size;
+    for (let i = size; i > 0; i--) {
+      if (chars[i] === ' ') { end = i; break; }
+    }
+    lines.push(chars.splice(0, end).join(''));
+    if (chars[0] === ' ') chars.shift();
+  }
+  lines.push(chars.join(''));
+  return lines;
 };
 export class Text { constructor(text) { this.text = text; } }
 export class Editor {
@@ -48,6 +58,9 @@ async function load(url) {
   modules.set(url.href, result);
   return result;
 }
+export async function loadRuntime(path) {
+  return import(await load(new URL(path, new URL('../', import.meta.url))));
+}
 // Register the extension against a host double and return its registrations.
 export async function loadExtension() {
   const module = await import(await load(new URL("../../extensions/questions/index.ts", import.meta.url)));
@@ -55,6 +68,7 @@ export async function loadExtension() {
   const handlers = new Map();
   module.default({
     registerTool(value) { tool = value; },
+    getActiveTools() { return ['ask_user_question']; },
     on(event, handler) {
       if (!handlers.has(event)) handlers.set(event, []);
       handlers.get(event).push(handler);

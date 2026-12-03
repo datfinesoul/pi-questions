@@ -19,7 +19,13 @@ Describe the problem and solution.
 
 ## Latest dialog previews
 
-<!-- Run `npm run preview` from this repository's current working tree when creating or updating this PR description. Replace each placeholder below with the corresponding generated output. Keep all three samples at the bottom of the description. Do not reuse output from an earlier revision. The development host omits colors and does not replace an interactive Pi check. -->
+<!-- Run `npm run preview` from this repository's current working tree when creating or updating this PR description. Replace each placeholder below with the corresponding generated output. Keep all four samples at the bottom of the description. Do not reuse output from an earlier revision. The development host omits colors and does not replace an interactive Pi check. -->
+
+### Startup offer
+
+```text
+Paste the latest STARTUP-OFFER sample here.
+```
 
 ### Text input
 

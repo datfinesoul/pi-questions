@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-03
+
+### Added
+
+- Offer one optional retry when the assistant announces a question but does not call the question tool. Existing accepted and declined decisions keep their behavior.
+- Include the startup offer in generated previews and require all four current samples in pull request descriptions.
+
+### Changed
+
+- Present one startup offer with Yes, Yes with one retry, and No choices. Escape leaves the decision pending.
+
 ## [0.8.2] - 2026-12-02
 
 ### Added

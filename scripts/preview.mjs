@@ -1,4 +1,4 @@
-import { loadTool, ui, tick } from '../test/helpers/extension.js';
+import { loadTool, loadRuntime, ui, tick } from '../test/helpers/extension.js';
 
 const args = process.argv.slice(2);
 const width = args.length === 0 ? 88 : Number(args[1]);
@@ -7,6 +7,9 @@ if (args.length !== 0 && (args.length !== 2 || args[0] !== '--width' || !Number.
   process.exitCode = 1;
 } else {
   const tool = await loadTool();
+  const { createStartupOffer } = await loadRuntime('../src/startup-offer.ts');
+  const startup = createStartupOffer({ requestRender() {} }, { fg: (_color, text) => text, bold: text => text }, {}, () => {});
+  console.log(`STARTUP-OFFER\n${startup.render(width).join('\n')}\n`);
   const options = [
     { label: 'Development', description: 'A workspace for early changes and experiments.' },
     { label: 'Staging', description: 'A production-like environment for checks before release.' },

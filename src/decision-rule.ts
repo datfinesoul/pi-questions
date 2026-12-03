@@ -10,7 +10,7 @@ export const RULE_FILE = "AGENTS.md";
 export const CONFIG_DIR = ".pi";
 export const CONFIG_NAME = "questions.json";
 
-export type DecisionRule = "on" | "off";
+export type DecisionRule = "on" | "recover" | "off";
 export type Settings = { decisionRule?: DecisionRule };
 export type UpsertAction = "created" | "appended" | "replaced" | "unchanged" | "invalid";
 
@@ -77,7 +77,7 @@ export function upsertRuleBlock(text: string): { content: string; action: Upsert
 }
 
 export function parseDecisionRule(value: unknown): DecisionRule | undefined {
-  return value === "on" || value === "off" ? value : undefined;
+  return value === "on" || value === "recover" || value === "off" ? value : undefined;
 }
 
 export function parseConfig(text: string | null): { settings: Settings; raw: Record<string, unknown>; error?: string } {
@@ -101,7 +101,7 @@ export function parseConfig(text: string | null): { settings: Settings; raw: Rec
     if (decisionRule) {
       settings.decisionRule = decisionRule;
     } else {
-      error = 'decisionRule must be "on" or "off"';
+      error = 'decisionRule must be "on", "recover", or "off"';
     }
   }
   return error ? { settings, raw, error } : { settings, raw };
