@@ -54,7 +54,7 @@ pi --no-extensions --extension ./extensions/questions/index.ts
 
 ## Usage
 
-The model calls `ask_user_question` when missing information or a decision materially affects the work. The extension adds no slash command or global shortcut.
+The model calls `ask_user_question` when missing information or a decision materially affects the work. The extension also adds the human `/questions` command and no global shortcut.
 
 Before the call, the model writes one short message with the context for the decision. The message states the facts, the trade-off, and any constraint. The dialog then asks a short question and refers to that message by a named subject, such as a plan name. The question and choices still make sense when the message has scrolled away. Context that must stay visible while the dialog is open belongs in `details`.
 
@@ -74,6 +74,7 @@ Tool arguments:
 | `details` | Optional context the user must see while the dialog is open. Longer context belongs in the message before the call. |
 | `options` | Optional list of `{ label, value?, description? }` objects. Omit it or use an empty list for text input. |
 | `multiSelect` | Set to `true` to permit multiple choices. It has no effect without options. |
+| `scope` | Optional answer store scope: `"project"` or `"user"`. Default `"project"`. It has no effect while the answer store is off. |
 
 Option labels, values, and descriptions lose surrounding whitespace. A missing or blank value defaults to its label. Blank labels are omitted. Choice lists always include the custom row, numbered after the last option and shown in square brackets: `[Feedback]` in single-select and `[Other]` in multi-select. If a supplied option has that same name, the row becomes `[Feedback (custom)]` or `[Other (custom)]`. A single-select answer can contain one option and custom text.
 
@@ -92,8 +93,9 @@ The extension creates the file and keeps unknown keys. A missing file means the 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `decisionRule` | `"on"`, `"recover"`, or `"off"` | `"on"` maintains the rule in `AGENTS.md`. `"recover"` also permits one corrective response for an announced question without a tool call. `"off"` stops rule maintenance, retries, and later offers. |
+| `answerStore` | `"off"` or `"on"` | `"on"` records question results and enables `question_history`. Missing or invalid values keep the store off. |
 
-Any other value is invalid. The extension reports it with a warning, then offers the rule again.
+Any other value is invalid. The extension reports it with a warning, then offers the rule again. An invalid `answerStore` value leaves the store off.
 
 ### Accept or decline the rule
 
@@ -127,6 +129,56 @@ Set `decisionRule` to `"on"`, `"recover"`, or `"off"` to change the mode. Delete
 
 Delete the file to make the extension offer the rule again.
 
+
+### Answer store
+
+The answer store is off by default. Set `answerStore` to `"on"` in `.pi/questions.json` and run `/reload` to enable it.
+
+```json
+{
+  "decisionRule": "on",
+  "answerStore": "on"
+}
+```
+
+The extension records each result without a model turn or a model file edit. It records `answered`, `cancelled`, and `unavailable` outcomes. A store write failure shows a warning and does not change the tool result. The extension records only when the project is trusted.
+
+The base directory is `$XDG_DATA_HOME/pi-questions` when `XDG_DATA_HOME` is an absolute path. Otherwise it is `~/.local/share/pi-questions`. The project path is the canonical working directory with symlinks resolved. The directory name uses a SHA-256 hash of that path.
+
+```text
+pi-questions/
+├── projects/
+│   └── <project-hash>/
+│       ├── answers.jsonl
+│       └── curated.jsonl
+└── user/
+    ├── answers.jsonl
+    └── curated.jsonl
+```
+
+Each raw record is one JSON object on one line. It contains the schema version, record id, timestamp, session id, scope, canonical project path, status, question, optional details, mode, shown options, and answers. The `scope` argument writes a result to the project log or the user log.
+
+The extension exposes the read-only `question_history` tool only when the store is on. The tool returns compact summaries by default. It returns full details only for a requested record id. It supports `scope`, `source` (`"curated"` or `"raw"`), `query`, `status`, `limit` from 1 to 20, and `recordId`. The extension does not add the store to the model prompt.
+
+#### Curate and export
+
+Use the human `/questions` command to browse records and manage curated decisions. The model cannot promote records or export files.
+
+| Command | Behavior |
+| --- | --- |
+| `/questions` | Open a menu for status, raw records, curated records, and export. |
+| `/questions status` | Show the setting, store directory, project path, and record counts. |
+| `/questions raw` | Select a raw record and show details, promote it, or promote it as a correction. |
+| `/questions curated` | Select a current curated decision and show its details. |
+| `/questions export [path]` | Export current curated decisions to a Markdown or JSON file. Without a path, the command asks for one. |
+| `/questions user ...` | Run the same action for the user scope. |
+
+A promotion appends a curated record that points to the raw record. A correction appends a new curated record that names the earlier curated record. The earlier records stay in the file. Curated queries and exports return current records by default.
+
+A `.json` export path writes an array of curated entries with resolved raw records. Other paths write Markdown. Each export includes the curated id and source record id. Export is the only extension path from the store to a project document. The extension never writes project documents automatically.
+
+The store is not a security boundary and does not redact free text. Do not enter secrets. A path move creates a new project identity. Old records stay under the earlier hash. Malformed JSONL lines are skipped without stopping the command or tool.
+
 ### The rule block
 
 The rule limits questions to missing information or unresolved decisions that materially affect the work. It tells the model not to ask for confirmation of a clear read-only request. Separate access and approval requirements still apply.
@@ -145,7 +197,7 @@ The block lives in `AGENTS.md` in the working directory. Pi loads a context file
 
 ## How it works
 
-The extension registers one model-only tool and opens a custom component in interactive terminal sessions. RPC, JSON, and print sessions return `unavailable` without opening a dialog.
+The extension registers the `ask_user_question` tool and opens a custom component in interactive terminal sessions. RPC, JSON, and print sessions return `unavailable` without opening a dialog. The extension also registers the human `/questions` command. When the answer store is on, the extension activates the read-only `question_history` tool.
 
 On `session_start`, the extension reads the project configuration. It offers the decision-question rule when the project has no decision and no rule block yet. It then writes the block, records the decision, and shows a notification. When the decision is `"on"` or `"recover"`, it keeps the owned block current. It writes one project configuration file and one marked block in `AGENTS.md`. It starts no background process. The optional retry can cause one additional model request through Pi.
 
@@ -161,7 +213,7 @@ The retry budget resets for new user input. A successful question call clears th
 
 A shared process-level lock serializes dialogs with other extensions that use `__piSharedUiLock`. An active abort closes the dialog and releases its listener and lock. An aborted queued call waits for earlier dialogs before it returns cancellation. It does not open a dialog.
 
-The extension returns answers to the model through ordinary tool results, which Pi can store in the session. Do not enter secrets. Cancellation is not an authorization policy. This extension is not a security boundary.
+The extension returns answers to the model through ordinary tool results, which Pi can store in the session. When the answer store is on, the extension also appends the result to the project or user JSONL log. The store keeps raw records and curated pointers, skips malformed lines, and writes curated exports only when a human runs `/questions export`. Do not enter secrets. Cancellation is not an authorization policy. This extension is not a security boundary.
 
 Choice rendering caches by terminal width. Keys 1–9 reach the first nine rows only. Up and Down stop at the first and last rows. Large choice lists have no explicit scrolling or filtering. The extension collects one question per call. Prompt guidance does not enforce question count, the context message, or recommendation order. The optional retry only detects the specific unmatched-frame case.
 

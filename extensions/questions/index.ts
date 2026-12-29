@@ -6,7 +6,9 @@ import type { AskUserQuestionMode, AskUserQuestionResultDetails } from "./types.
 import { askText, askChoice } from "./ui.ts";
 import { normalizeOptions, getOtherLabel, cancelledResult, unavailableResult, buildResult, withUILock } from "../../src/questions.ts";
 import { CONTEXT_FRAME_GUIDELINE, CONFIRMATION_GUIDELINES, installRuleBlock, readConfig, writeConfig } from "../../src/decision-rule.ts";
-
+import { normalizeScope, recordQuestionResult, resolveStoreState } from "../../src/answer-store.ts";
+import { registerQuestionHistory, syncQuestionHistoryTool } from "./history.ts";
+import { runQuestionsCommand } from "./command.ts";
 import { offerDecisionRule } from "../../src/startup-offer.ts";
 import { registerQuestionRecovery } from "../../src/question-recovery.ts";
 import type { DecisionRule } from "../../src/decision-rule.ts";
@@ -90,6 +92,27 @@ const OptionSchema = Type.Object({
 	})),
 });
 
+async function recordResult(ctx: any, params: any, result: any) {
+	try {
+		const state = await resolveStoreState(ctx);
+		if (!state.enabled || !state.projectPath || !result?.details) return result;
+		const sessionId = typeof ctx.sessionManager?.getSessionId === "function"
+			? ctx.sessionManager.getSessionId()
+			: ctx.sessionId ?? null;
+		await recordQuestionResult({
+			root: state.root,
+			projectPath: state.projectPath,
+			scope: normalizeScope(params.scope),
+			details: result.details,
+			options: normalizeOptions(params.options),
+			sessionId,
+		});
+	} catch (error) {
+		ctx.ui?.notify?.(`pi-questions: answer store failed: ${(error as Error).message}`, "warning");
+	}
+	return result;
+}
+
 const AskUserQuestionParams = Type.Object({
 	question: Type.String({
 		description: "Ask exactly one direct question. Use plain words, aim for 25 words or fewer, and refer to the context message by a named subject.",
@@ -110,6 +133,11 @@ const AskUserQuestionParams = Type.Object({
 			description: "Set to true to allow multiple answers to be selected for a question.",
 		}),
 	),
+	scope: Type.Optional(
+		Type.String({
+			description: 'Record the answer in the "project" store or the "user" store. Default "project". Use "user" only for a lasting preference that applies across projects.',
+		}),
+	),
 });
 
 import { registerConfigurationGuidance } from "../../src/configuration-guidance.ts";
@@ -117,6 +145,15 @@ import { registerConfigurationGuidance } from "../../src/configuration-guidance.
 export default function askUserQuestion(pi: ExtensionAPI) {
   registerConfigurationGuidance(pi, import.meta.url);
   registerQuestionRecovery(pi);
+  registerQuestionHistory(pi);
+  pi.registerCommand("questions", {
+    description: "Browse or curate saved question answers, or export a decisions document",
+    getArgumentCompletions(prefix: string) {
+      const choices = ["status", "raw", "curated", "export", "user"];
+      return choices.filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
+    },
+    handler: (args, ctx) => runQuestionsCommand(args, ctx),
+  });
 	pi.registerTool({
 		name: "ask_user_question",
 		label: "ask_user_question",
@@ -144,6 +181,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			'A choice question always offers custom text: the [Feedback] row in single-select and the [Other] row in multi-select.',
 			'For a single-select question, the user can select one option, custom text, or both together.',
 			"Use multiSelect: true when options are independent and any combination can be valid. Keep options as distinct answers; do not fold their combinations into additional options.",
+			'Set scope to "user" only for a lasting preference that applies across projects. Otherwise leave scope as "project".',
 			"Express related decisions as separate options in one multi-select, or as separate questions in separate calls. Do not pre-combine decision dimensions into options.",
 			'Present neutral options and let the user analyze them. Do not mark or order options by preference. In the context message and details, state only facts: applicable project rules, constraints, and what each option changes.',
 			"Use reasonable defaults for minor choices. Ask when an assumption would materially affect correctness, scope, safety, or user intent.",
@@ -158,31 +196,31 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			const mode: AskUserQuestionMode = options.length === 0 ? "text" : params.multiSelect ? "multi-select" : "single-select";
 
 			if (signal?.aborted) {
-				return cancelledResult(params.question, mode, context);
+				return recordResult(ctx, params, cancelledResult(params.question, mode, context));
 			}
 
 			if (!ctx.hasUI || ctx.mode !== "tui") {
-				return unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context);
+				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context));
 			}
 
 			return withUILock(async () => {
 				// Calls can be aborted while another tool holds the shared UI lock.
-				if (signal?.aborted) return cancelledResult(params.question, mode, context);
+				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context));
 				if (mode === "text") {
 					const answer = await askText(ctx, params.question, context, signal);
 					if (answer === undefined) {
-						return cancelledResult(params.question, mode, context);
+						return recordResult(ctx, params, cancelledResult(params.question, mode, context));
 					}
-					return buildResult(params.question, context, mode, [
+					return recordResult(ctx, params, buildResult(params.question, context, mode, [
 						{ type: "text", label: answer.trim(), value: answer.trim() },
-					]);
+					]));
 				}
 
 				const answers = await askChoice(ctx, params.question, context, options, mode, signal);
 				if (!answers) {
-					return cancelledResult(params.question, mode, context);
+					return recordResult(ctx, params, cancelledResult(params.question, mode, context));
 				}
-				return buildResult(params.question, context, mode, answers);
+				return recordResult(ctx, params, buildResult(params.question, context, mode, answers));
 			});
 		},
 
@@ -230,6 +268,11 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		try {
+			await syncQuestionHistoryTool(pi, ctx);
+		} catch (error) {
+			ctx.ui.notify(`pi-questions: answer-store setup failed: ${(error as Error).message}`, "error");
+		}
 		try {
 			await reconcileDecisionRule(ctx);
 		} catch (error) {

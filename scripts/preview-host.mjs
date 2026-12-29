@@ -22,7 +22,7 @@ export async function loadPreviewHost(entry = process.env.PI_CODING_AGENT_ENTRY)
   const { default: extension } = await jiti.import(fileURLToPath(new URL('../extensions/questions/index.ts', import.meta.url)));
   const { createStartupOffer } = await jiti.import(fileURLToPath(new URL('../src/startup-offer.ts', import.meta.url)));
   let tool;
-  extension({ registerTool(value) { tool = value; }, on() {} });
+  extension({ registerTool(value) { tool = value; }, registerCommand() {}, on() {} });
   const theme = { fg: (_color, text) => text, bold: text => text };
   const keybindings = new tui.KeybindingsManager(tui.TUI_KEYBINDINGS);
   const cleanLines = lines => lines.map(line => tui.stripTerminalSequences(line).trimEnd());

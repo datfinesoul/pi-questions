@@ -11,7 +11,8 @@ export const CONFIG_DIR = ".pi";
 export const CONFIG_NAME = "questions.json";
 
 export type DecisionRule = "on" | "recover" | "off";
-export type Settings = { decisionRule?: DecisionRule };
+export type AnswerStore = "off" | "on";
+export type Settings = { decisionRule?: DecisionRule; answerStore?: AnswerStore };
 export type UpsertAction = "created" | "appended" | "replaced" | "unchanged" | "invalid";
 
 export const CONFIRMATION_GUIDELINES = [
@@ -80,6 +81,10 @@ export function parseDecisionRule(value: unknown): DecisionRule | undefined {
   return value === "on" || value === "recover" || value === "off" ? value : undefined;
 }
 
+export function parseAnswerStore(value: unknown): AnswerStore | undefined {
+  return value === "on" || value === "off" ? value : undefined;
+}
+
 export function parseConfig(text: string | null): { settings: Settings; raw: Record<string, unknown>; error?: string } {
   if (typeof text !== "string" || text.trim().length === 0) {
     return { settings: {}, raw: {} };
@@ -95,16 +100,24 @@ export function parseConfig(text: string | null): { settings: Settings; raw: Rec
   }
   const raw = parsed as Record<string, unknown>;
   const settings: Settings = {};
-  let error: string | undefined;
+  const errors: string[] = [];
   if (raw.decisionRule !== undefined) {
     const decisionRule = parseDecisionRule(raw.decisionRule);
     if (decisionRule) {
       settings.decisionRule = decisionRule;
     } else {
-      error = 'decisionRule must be "on", "recover", or "off"';
+      errors.push('decisionRule must be "on", "recover", or "off"');
     }
   }
-  return error ? { settings, raw, error } : { settings, raw };
+  if (raw.answerStore !== undefined) {
+    const answerStore = parseAnswerStore(raw.answerStore);
+    if (answerStore) {
+      settings.answerStore = answerStore;
+    } else {
+      errors.push('answerStore must be "off" or "on"');
+    }
+  }
+  return errors.length ? { settings, raw, error: errors.join(" and ") } : { settings, raw };
 }
 
 export function configPath(cwd: string): string {

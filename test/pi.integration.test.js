@@ -20,6 +20,7 @@ test("installed Pi: question dialogs, startup choices, key protocols, and bounde
   const events = [];
   extension({
     registerTool(value) { tool = value; },
+    registerCommand() {},
     getActiveTools() { return ['ask_user_question']; },
     on(event) { events.push(event); return () => {}; },
   });
@@ -125,7 +126,7 @@ test("installed Pi: question dialogs, startup choices, key protocols, and bounde
     await writeFile(join(cwd, '.pi/questions.json'), '{"decisionRule":"recover"}');
     const handlers = new Map();
     let active = ['ask_user_question'];
-    extension({ registerTool() {}, getActiveTools: () => active, on(name, handler) {
+    extension({ registerTool() {}, registerCommand() {}, getActiveTools: () => active, on(name, handler) {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(handler);
     } });
