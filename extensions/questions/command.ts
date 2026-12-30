@@ -179,7 +179,7 @@ function createBrowserComponent(options: {
     cursors[which] = ((clampCursor(which) + delta) % length + length) % length;
   }
 
-  function viewport(rows: string[], cursorRow: number, scroll: number, maxView: number): { out: string[]; scroll: number } {
+  function viewport(rows: string[], cursorRow: number, scroll: number, maxView: number, width: number): { out: string[]; scroll: number } {
     const clipped = rows.length > maxView;
     const view = clipped ? Math.max(1, maxView - 2) : maxView;
     let start = Math.min(Math.max(0, scroll), Math.max(0, rows.length - view));
@@ -189,9 +189,9 @@ function createBrowserComponent(options: {
     }
     const out = rows.slice(start, start + view);
     if (clipped) {
-      if (start > 0) out.unshift(theme.fg("dim", `  ↑ ${start} more`));
+      if (start > 0) out.unshift(truncateToWidth(theme.fg("dim", `  ↑ ${start} more`), width));
       const below = rows.length - (start + view);
-      if (below > 0) out.push(theme.fg("dim", `  ↓ ${below} more`));
+      if (below > 0) out.push(truncateToWidth(theme.fg("dim", `  ↓ ${below} more`), width));
     }
     return { out, scroll: start };
   }
@@ -219,10 +219,11 @@ function createBrowserComponent(options: {
       const text = query
         ? ` No records match "${query}".`
         : which === "raw" ? ` No ${currentScope} answers recorded yet.` : ` No current curated ${currentScope} decisions yet.`;
-      return { out: [theme.fg("dim", text)], scroll: 0 };
+      const rows = wrapTextWithAnsi(text, Math.max(1, width)).map((line) => truncateToWidth(theme.fg("dim", line), width));
+      return { out: rows, scroll: 0 };
     }
     const rows = entries.map((entry: any, index: number) => listRow(entry, index === cursor, which, width));
-    return viewport(rows, cursor, scroll, maxView());
+    return viewport(rows, cursor, scroll, maxView(), width);
   }
 
   function footerFor(candidates: string[], width: number, prefix = "", highlight = false): string {
@@ -237,6 +238,11 @@ function createBrowserComponent(options: {
   function render(width: number): string[] {
     const lines: string[] = [];
     const rule = () => truncateToWidth(theme.fg("accent", "─".repeat(width)), width);
+    const addMuted = (text: string) => {
+      for (const line of wrapTextWithAnsi(text, Math.max(1, width - 1))) {
+        lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
+      }
+    };
     lines.push(rule());
 
     let title: string;
@@ -263,35 +269,35 @@ function createBrowserComponent(options: {
     lines.push("");
 
     if (searching || (query && mode === "list")) {
-      lines.push(theme.fg("accent", ` Search: ${query}`));
+      lines.push(truncateToWidth(theme.fg("accent", ` Search: ${query}`), width));
     }
 
     if (mode === "help") {
       const rows = HELP_LINES.map((line) => truncateToWidth(` ${line}`, width));
-      const view = viewport(rows, -1, helpScroll, maxView());
+      const view = viewport(rows, -1, helpScroll, maxView(), width);
       helpScroll = view.scroll;
       lines.push(...view.out);
     } else if (mode === "preview" && previewEntry) {
       const rows = previewLines(previewEntry, width, theme);
-      const view = viewport(rows, -1, previewScroll, maxView());
+      const view = viewport(rows, -1, previewScroll, maxView(), width);
       previewScroll = view.scroll;
       lines.push(...view.out);
     } else if (mode === "confirm-promote" && pendingRaw) {
-      for (const line of wrapTextWithAnsi(pendingRaw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
-      lines.push(theme.fg("muted", ` ${answerLines(pendingRaw).join("; ")}`));
+      addMuted(pendingRaw.question || "");
+      addMuted(answerLines(pendingRaw).join("; "));
     } else if (mode === "confirm-uncurate" && pendingUncurate) {
       const entry = pendingUncurate.entry;
-      for (const line of wrapTextWithAnsi(entry.raw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
-      lines.push(theme.fg("muted", ` ${answerLines(entry.raw).join("; ")}`));
-      lines.push(theme.fg("muted", " The raw record stays. Readers hide the curated decision."));
+      addMuted(entry.raw.question || "");
+      addMuted(answerLines(entry.raw).join("; "));
+      addMuted("The raw record stays. Readers hide the curated decision.");
     } else if (mode === "confirm-delete" && pendingDelete) {
       const entry = pendingDelete.entry;
-      for (const line of wrapTextWithAnsi(entry.raw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
-      lines.push(theme.fg("muted", ` ${answerLines(entry.raw).join("; ")}`));
+      addMuted(entry.raw.question || "");
+      addMuted(answerLines(entry.raw).join("; "));
       if (pendingDelete.tab === "raw" && data.promoted.has(entry.raw.id)) {
-        lines.push(theme.fg("muted", " Its curated decisions are hidden too."));
+        addMuted("Its curated decisions are hidden too.");
       }
-      lines.push(theme.fg("muted", " The store keeps a delete marker. History files stay intact."));
+      addMuted("The store keeps a delete marker. History files stay intact.");
     } else {
       const cursor = clampCursor(tab);
       const view = renderList(width, tab, cursor, listScroll);
@@ -371,6 +377,7 @@ function createBrowserComponent(options: {
 
   async function applyUncurate() {
     if (!pendingUncurate) return;
+    const removedFromCurated = pendingUncurate.tab === "curated";
     busy = true;
     try {
       let note: string;
@@ -395,6 +402,10 @@ function createBrowserComponent(options: {
       notes.push(note);
       statusLine = note;
       data = await reload(currentScope);
+      if (removedFromCurated && mode === "preview") {
+        mode = "list";
+        previewEntry = undefined;
+      }
     } catch (error) {
       statusLine = `pi-questions: ${(error as Error).message}`;
     } finally {

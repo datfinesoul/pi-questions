@@ -91,7 +91,7 @@ async function startBrowser(cwd, commands, args = "", inputs = []) {
       await settle();
     }
   }
-  const render = () => component.render(80).join("\n");
+  const render = (width = 80) => component.render(width).join("\n");
   async function send(key) { component.handleInput(key); await settle(); }
   return { ctx, notes, keys, send, render, done: handlerPromise };
 }
@@ -491,6 +491,67 @@ test("browser c toggles curation off from raw and curated rows and keeps the raw
     await browser.keys("escape");
     await browser.done;
     assert.match(browser.notes.at(-1).message, /Removed curated decision d_/);
+  });
+});
+
+test("browser keeps confirmation, search, and empty-filter lines within a narrow width", async () => {
+  const dataRoot = await tempDir("pi-questions-command-data-");
+  await withDataRoot(dataRoot, async () => {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const { commands } = await loadExtension();
+    for (let i = 1; i <= 16; i++) {
+      await record(cwd, `q${i}`, `Question ${i}?`, `2026-12-29T00:00:${String(i).padStart(2, "0")}.000Z`, [
+        { type: "text", label: "A very long answer ".repeat(8).trim(), value: "long" },
+      ]);
+    }
+    const browser = await startBrowser(cwd, commands, "raw");
+    const assertFits = (width) => {
+      for (const line of browser.render(width).split("\n")) {
+        const lineWidth = Array.from(line.replace(/\x1b\[[0-9;]*m/g, "")).length;
+        assert.ok(lineWidth <= width, `line wider than ${width} columns (${lineWidth}): ${line}`);
+      }
+    };
+
+    assertFits(8);
+    await browser.keys("d");
+    assert.match(browser.render(40), /Delete record\?/);
+    assertFits(40);
+    await browser.keys("escape");
+
+    await browser.keys("/");
+    for (let i = 0; i < 60; i++) await browser.keys("x");
+    assert.match(browser.render(40), /No records match/);
+    assertFits(8);
+    assertFits(40);
+    await browser.keys("escape", "escape");
+    await browser.done;
+  });
+});
+
+test("browser returns to the list after un-curating from a curated preview", async () => {
+  const dataRoot = await tempDir("pi-questions-command-data-");
+  await withDataRoot(dataRoot, async () => {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const projectPath = await realpath(cwd);
+    const root = answerStoreRoot();
+    const { commands } = await loadExtension();
+    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
+    await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1" });
+    const browser = await startBrowser(cwd, commands, "curated");
+
+    await browser.keys("right");
+    assert.match(browser.render(), /Preview — curated/);
+    await browser.keys("c");
+    assert.match(browser.render(), /Remove curation\?/);
+    await browser.keys("enter");
+
+    assert.match(browser.render(), /Questions — Curated/);
+    assert.doesNotMatch(browser.render(), /Preview — curated/);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
+    await browser.keys("c");
+    assert.doesNotMatch(browser.render(), /Remove curation\?/);
+    await browser.keys("escape");
+    await browser.done;
   });
 });
 

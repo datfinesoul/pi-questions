@@ -17,6 +17,11 @@ All notable changes to this project are documented in this file. The format foll
 
 - Replace the nested `/questions` menus with one browser. Tab switches between raw records and curated decisions. Right arrow and Enter open a preview with the full question and answer. The key `c` toggles curation. The keys `d` and `e` delete and export. Deletion appends a marker that hides the record in the browser, history, status counts, and exports. The `/` key searches records as you type. The browser lists answered records only. A `◆` icon marks an already promoted raw record. F1 switches between project and user answers. New records capture the framed context message text plainly. Previews show it above the question when present. Startup offers ask about each unset config field only. The answer-store offer can turn the store on in the startup session.
 
+### Fixed
+
+- Keep `/questions` browser lines within the terminal width. Long answers, search text, and narrow layouts no longer overflow the TUI.
+- Return to the curated list after removing curation from a curated preview. The browser no longer keeps a removed decision in the preview.
+
 ## [0.9.0] - 2026-12-03
 
 ### Added
