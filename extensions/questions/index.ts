@@ -58,6 +58,10 @@ async function reconcileDecisionRule(ctx: ExtensionContext) {
 	if (config.error) {
 		ctx.ui.notify(`pi-questions: ${config.error}. Fix or delete ${config.path}.`, "warning");
 	}
+	// A structurally invalid file can never record a decision, so offering or
+	// installing the rule would repeat every session and change AGENTS.md
+	// without a record. Field-value errors in a valid object still offer.
+	if (config.structuralError) return;
 
 	const state = config.settings.decisionRule;
 	let deferStoreOffer = false;

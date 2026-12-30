@@ -298,19 +298,21 @@ test("an invalid configuration is reported before the offer", async () => {
   assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on", answerStore: "on" });
 });
 
-test("an unparseable configuration is reported and never overwritten", async () => {
-  const broken = '{"custom":1, BROKEN';
-  const cwd = await project({ ".pi/questions.json": broken });
-  const ctx = host(cwd);
-  await start(ctx);
+test("a structurally invalid configuration is reported and left alone", async () => {
+  for (const broken of ['{"custom":1, BROKEN', "[]"]) {
+    const cwd = await project({ ".pi/questions.json": broken, "AGENTS.md": "# Project\n" });
+    const ctx = host(cwd);
+    await start(ctx);
 
-  assert.match(ctx.notes[0].message, /not valid JSON/);
-  assert.equal(ctx.notes[0].level, "warning");
-  // Accepting the offer must not discard the broken file's contents.
-  assert.equal(await readFile(join(cwd, ".pi", "questions.json"), "utf8"), broken);
-  assert.match(ctx.notes.at(-1).message, /Refusing to overwrite/);
-  // The store sync still runs silently because the store stays off.
-  assert.equal(ctx.notes.some((note) => note.message.includes("answer-store setup failed")), false);
+    assert.match(ctx.notes[0].message, /configuration/);
+    assert.equal(ctx.notes[0].level, "warning");
+    // No offer can ever be recorded in this file, so startup setup writes nothing:
+    // no prompts, no rule block, and the broken contents stay intact.
+    assert.equal(ctx.prompts.length, 0);
+    assert.equal(await readFile(join(cwd, ".pi", "questions.json"), "utf8"), broken);
+    assert.equal(await readFile(join(cwd, "AGENTS.md"), "utf8"), "# Project\n");
+    assert.equal(ctx.notes.some((note) => note.message.includes("setup failed")), false);
+  }
 });
 
 test("a damaged marker pair reports a warning and records nothing", async () => {

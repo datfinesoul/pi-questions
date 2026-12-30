@@ -482,6 +482,48 @@ test("F1 switches the dialog scope and records the selected scope", async () => 
   }
 });
 
+test("F1 switches the dialog scope while editing custom answer text", async () => {
+  const dataRoot = await tempDir("pi-questions-data-");
+  const restore = await setDataRoot(dataRoot);
+  try {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const canonical = await realpath(cwd);
+    const root = join(dataRoot, "pi-questions");
+    const { tool } = await loadExtension();
+
+    const ctx = Object.assign(ui(), {
+      cwd,
+      isProjectTrusted: () => true,
+      sessionManager: { getSessionId: () => "session-edit-f1" },
+    });
+    const pending = tool.execute("edit", {
+      question: "Toggle while editing?",
+      options: [{ label: "A", value: "a" }],
+    }, undefined, undefined, ctx);
+    for (let i = 0; i < 100 && !ctx.component; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    // Open the Feedback editor, then switch scope without leaving it.
+    ctx.component.handleInput("2");
+    assert.match(ctx.component.render(80).join("\n"), /Your answer/);
+    ctx.component.handleInput("f1");
+    const rendered = ctx.component.render(80).join("\n");
+    assert.match(rendered, /👤\[F1\]/);
+    assert.match(rendered, /Your answer/);
+    assert.doesNotMatch(rendered, /f1\n/);
+    ctx.component.handleInput("note");
+    ctx.component.handleInput("enter");
+    ctx.component.handleInput("ctrl+enter");
+    const result = await pending;
+    assert.equal(result.details.status, "answered");
+    assert.equal((await readRawRecords(root, canonical, "project")).records.length, 0);
+    const userRecords = (await readRawRecords(root, canonical, "user")).records;
+    assert.equal(userRecords.length, 1);
+    assert.equal(userRecords[0].scope, "user");
+    assert.deepEqual(userRecords[0].answers, [{ type: "custom", label: "note", value: "note" }]);
+  } finally {
+    restore();
+  }
+});
+
 test("a store write failure warns without changing the tool result", async () => {
   const dataRoot = await tempDir("pi-questions-data-");
   const fileAsRoot = join(dataRoot, "not-a-directory");

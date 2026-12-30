@@ -148,11 +148,12 @@ export async function readConfig(cwd: string): Promise<{
   error?: string;
   path: string;
   exists: boolean;
+  structuralError: boolean;
 }> {
   const path = configPath(cwd);
   const text = await readTextFile(path);
   const parsed = parseConfig(text);
-  return { ...parsed, path, exists: text !== null };
+  return { ...parsed, path, exists: text !== null, structuralError: Boolean(parsed.error) && isStructurallyInvalidConfig(text) };
 }
 
 function isStructurallyInvalidConfig(text: string | null): boolean {

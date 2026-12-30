@@ -205,6 +205,10 @@ export async function askChoice(
 					refresh();
 					return;
 				}
+				if (scopeState && matchesKey(data, Key.f1)) {
+					toggleScope(scopeState, refresh);
+					return;
+				}
 				editor.handleInput(data);
 				refresh();
 				return;

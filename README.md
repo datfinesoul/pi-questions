@@ -88,7 +88,7 @@ The extension records one decision for each project. A global installation still
 | --- | --- | --- |
 | Project | `<project>/.pi/questions.json` | Written at the working directory. Read only after Pi grants project trust. |
 
-The extension creates the file and keeps unknown keys. It does not overwrite a file that is not a valid JSON object. Fix or delete such a file first. A missing file means the project has no decision yet.
+The extension creates the file and keeps unknown keys. It does not overwrite a file that is not a valid JSON object. Fix or delete such a file first. While the file is not a valid JSON object, startup setup writes nothing: it shows no startup offers and does not install or update the rule block. A missing file means the project has no decision yet.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
