@@ -15,7 +15,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- Replace the nested `/questions` menus with one browser. Tab switches between raw records and curated decisions. Right arrow and Enter open a preview with the full question and answer. The keys `p`, `d`, and `e` promote, delete, and export. Deletion appends a marker that hides the record in the browser, history, status counts, and exports. The `/` key searches records as you type. The browser lists answered records only. A `◆` icon marks an already promoted raw record. F1 switches between project and user answers.
+- Replace the nested `/questions` menus with one browser. Tab switches between raw records and curated decisions. Right arrow and Enter open a preview with the full question and answer. The keys `p`, `d`, and `e` promote, delete, and export. Deletion appends a marker that hides the record in the browser, history, status counts, and exports. The `/` key searches records as you type. The browser lists answered records only. A `◆` icon marks an already promoted raw record. F1 switches between project and user answers. New records capture the framed context message text plainly. Previews show it above the question when present.
 
 ## [0.9.0] - 2026-12-03
 

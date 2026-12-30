@@ -63,6 +63,7 @@ export async function loadPreviewHost(entry = process.env.PI_CODING_AGENT_ENTRY)
         ],
       },
       options, sessionId: 'preview-session',
+      contextMessage: 'Dark themes stay readable in bright rooms. This sample changes nothing.',
     });
     await store.recordQuestionResult({
       root, projectPath, scope: 'project', id: 'preview-q2', timestamp: '2026-12-29T00:00:01.000Z',

@@ -18,6 +18,7 @@ export interface RawRecordInput {
   sessionId?: string | null;
   timestamp?: string;
   id?: string;
+  contextMessage?: string;
 }
 
 export interface CuratedRecordInput {
@@ -117,6 +118,7 @@ export function createRawRecord(input: {
   sessionId?: string | null;
   timestamp?: string;
   id?: string;
+  contextMessage?: string;
 }) {
   const details = input.details ?? {};
   const record: Record<string, unknown> = {
@@ -136,6 +138,7 @@ export function createRawRecord(input: {
     record.details = details.details ?? details.context;
   }
   if (details.message !== undefined) record.message = details.message;
+  if (typeof input.contextMessage === "string" && input.contextMessage.trim()) record.contextMessage = input.contextMessage;
   return record;
 }
 
@@ -259,6 +262,7 @@ export function matchesQuery(record: any, query: string | undefined): boolean {
     record.question,
     record.details,
     record.context,
+    record.contextMessage,
     record.message,
     ...(Array.isArray(record.answers) ? record.answers.flatMap((answer: any) => [answer.label, answer.value]) : []),
     ...(Array.isArray(record.options)
@@ -292,6 +296,7 @@ export function summarizeRecord(entry: any, full = false) {
       scope: raw.scope ?? curated?.scope,
       projectPath: raw.projectPath ?? curated?.projectPath,
       ...(raw.details !== undefined ? { details: raw.details } : {}),
+      ...(raw.contextMessage !== undefined ? { contextMessage: raw.contextMessage } : {}),
       ...(raw.message !== undefined ? { message: raw.message } : {}),
       options: raw.options ?? [],
       ...(curated ? { curated } : {}),

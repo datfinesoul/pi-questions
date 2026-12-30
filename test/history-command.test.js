@@ -95,7 +95,7 @@ async function startBrowser(cwd, commands, args = "", inputs = []) {
   return { ctx, notes, keys, send, render, done: handlerPromise };
 }
 
-async function record(cwd, id, question, timestamp, answers) {
+async function record(cwd, id, question, timestamp, answers, contextMessage) {
   const root = answerStoreRoot();
   const projectPath = await realpath(cwd);
   return recordQuestionResult({
@@ -111,6 +111,7 @@ async function record(cwd, id, question, timestamp, answers) {
       mode: "text",
       answers: answers ?? [{ type: "text", label: `Answer for ${question}`, value: `Answer for ${question}` }],
     },
+    ...(contextMessage ? { contextMessage } : {}),
   });
 }
 
@@ -157,7 +158,7 @@ test("browser previews, promotes with p, tabs to curated, exports with e, and de
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
     const projectPath = await realpath(cwd);
     const root = answerStoreRoot();
-    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
+    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z", undefined, "First context text.");
     await record(cwd, "q2", "Second?", "2026-12-29T00:00:02.000Z");
     const { commands } = await loadExtension();
 
@@ -181,12 +182,14 @@ test("browser previews, promotes with p, tabs to curated, exports with e, and de
     await browser.keys("right");
     view = browser.render();
     assert.match(view, /Preview — raw/);
+    assert.match(view, /Context\n {2}First context text\./);
+    assert.ok(view.indexOf("Context\n") < view.indexOf("\nQuestion\n"));
     assert.match(view, /Question\n {2}First\?/);
     assert.match(view, /Answers\n {2}✓ Answer for First\?/);
     const titleLine = view.split("\n")[1];
     assert.match(titleLine, /Preview — raw · 2026-12-29 00:00/);
     assert.ok(titleLine.trimEnd().endsWith("q1"));
-    assert.doesNotMatch(view, /id: q1|curated: d_|single-select ·|· text ·/);
+    assert.doesNotMatch(view, /id: q1|curated: d_|single-select ·|· text ·|Options shown/);
     await browser.keys("escape");
     assert.match(browser.render(), /> .*First\?/);
 

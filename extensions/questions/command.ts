@@ -77,30 +77,42 @@ function previewLines(entry: any, width: number, theme: any): string[] {
     add(theme.fg("accent", theme.bold(label)));
     for (const line of wrapTextWithAnsi(text, Math.max(1, width - 2))) add(truncateToWidth(`  ${line}`, width));
   };
+  if (raw.contextMessage) {
+    section("Context", String(raw.contextMessage));
+    lines.push("");
+  }
   section("Question", raw.question || "(no question)");
   if (raw.details !== undefined && raw.details !== "") {
     lines.push("");
     section("Details", String(raw.details));
   }
-  if (Array.isArray(raw.options) && raw.options.length) {
-    lines.push("");
-    add(theme.fg("accent", theme.bold("Options shown")));
-    raw.options.forEach((option: any, index: number) => {
-      const value = option.value && option.value !== option.label ? theme.fg("dim", ` = ${option.value}`) : "";
-      add(truncateToWidth(`  ${index + 1}. ${option.label}${value}`, width));
-      if (option.description) {
-        for (const line of wrapTextWithAnsi(option.description, Math.max(1, width - 5))) add(truncateToWidth(`     ${theme.fg("muted", line)}`, width));
-      }
-    });
-  }
   lines.push("");
   add(theme.fg("accent", theme.bold("Answers")));
-  for (const line of answerLines(raw)) {
-    const chunks = wrapTextWithAnsi(line, Math.max(1, width - 4));
+  // Options stay on disk and in full history records, but the preview shows
+  // only answers. A selected option carries its muted value and description
+  // under the answer line.
+  const answers = Array.isArray(raw.answers) ? raw.answers : [];
+  const answerTexts = answerLines(raw);
+  answers.forEach((answer: any, answerIndex: number) => {
+    const chunks = wrapTextWithAnsi(answerTexts[answerIndex] ?? "", Math.max(1, width - 4));
     chunks.forEach((wrapped, index) => {
       const marker = index === 0 ? theme.fg("success", "✓") : " ";
       add(truncateToWidth(`  ${marker} ${wrapped}`, width));
     });
+    if (answer.type === "option" && Array.isArray(raw.options)) {
+      const option = raw.options[answer.index - 1];
+      const parts: string[] = [];
+      if (option?.value && option.value !== answer.label) parts.push(`= ${option.value}`);
+      if (option?.description) parts.push(option.description);
+      if (parts.length) {
+        for (const line of wrapTextWithAnsi(parts.join(" — "), Math.max(1, width - 4))) {
+          add(truncateToWidth(`    ${theme.fg("muted", line)}`, width));
+        }
+      }
+    }
+  });
+  if (answers.length === 0) {
+    for (const line of answerTexts) add(truncateToWidth(`  ${theme.fg("success", "✓")} ${line}`, width));
   }
   return lines;
 }

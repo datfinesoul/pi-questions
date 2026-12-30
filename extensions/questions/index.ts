@@ -10,7 +10,7 @@ import { normalizeScope, recordQuestionResult, resolveStoreState } from "../../s
 import { registerQuestionHistory, syncQuestionHistoryTool } from "./history.ts";
 import { runQuestionsCommand } from "./command.ts";
 import { offerDecisionRule } from "../../src/startup-offer.ts";
-import { registerQuestionRecovery } from "../../src/question-recovery.ts";
+import { registerQuestionRecovery, extractFramedContext } from "../../src/question-recovery.ts";
 import type { DecisionRule } from "../../src/decision-rule.ts";
 const STATUS_KEY = "pi-questions";
 const RELOAD_STATUS = "Run /reload to load the decision rule";
@@ -92,7 +92,28 @@ const OptionSchema = Type.Object({
 	})),
 });
 
-async function recordResult(ctx: any, params: any, result: any, selectedScope: "project" | "user" = normalizeScope(params.scope)) {
+// The framed context message is ordinary assistant chat text before the
+// tool call, not a tool argument. Capture it from the nearest assistant
+// message on the current branch so the store can show it in previews.
+// Older assistant messages never count: their context belongs to old calls.
+function captureContextMessage(ctx: any): string | undefined {
+	try {
+		const branch = typeof ctx.sessionManager?.getBranch === "function" ? ctx.sessionManager.getBranch() : undefined;
+		if (!Array.isArray(branch)) return undefined;
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const entry = branch[i];
+			if (entry?.type !== "message" || entry.message?.role !== "assistant") continue;
+			const content = Array.isArray(entry.message.content) ? entry.message.content : [];
+			const text = content.filter((block: any) => block?.type === "text").map((block: any) => block.text).join("\n");
+			return extractFramedContext(text);
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
+}
+
+async function recordResult(ctx: any, params: any, result: any, selectedScope: "project" | "user" = normalizeScope(params.scope), contextMessage?: string) {
 	try {
 		const state = await resolveStoreState(ctx);
 		if (!state.enabled || !state.projectPath || !result?.details) return result;
@@ -106,6 +127,7 @@ async function recordResult(ctx: any, params: any, result: any, selectedScope: "
 			details: result.details,
 			options: normalizeOptions(params.options),
 			sessionId,
+			contextMessage,
 		});
 	} catch (error) {
 		ctx.ui?.notify?.(`pi-questions: answer store failed: ${(error as Error).message}`, "warning");
@@ -191,6 +213,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 		exposure: "model-only",
 
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const contextMessage = captureContextMessage(ctx);
 			const options = normalizeOptions(params.options);
 			const context = params.details?.trim() || undefined;
 			const mode: AskUserQuestionMode = options.length === 0 ? "text" : params.multiSelect ? "multi-select" : "single-select";
@@ -205,31 +228,31 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			const dialogScopeState = storeEnabled ? scopeState : undefined;
 
 			if (signal?.aborted) {
-				return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
+				return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
 			}
 
 			if (!ctx.hasUI || ctx.mode !== "tui") {
-				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context), scopeState.scope);
+				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context), scopeState.scope, contextMessage);
 			}
 
 			return withUILock(async () => {
 				// Calls can be aborted while another tool holds the shared UI lock.
-				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
+				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
 				if (mode === "text") {
 					const answer = await askText(ctx, params.question, context, signal, dialogScopeState);
 					if (answer === undefined) {
-						return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
+						return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
 					}
 					return recordResult(ctx, params, buildResult(params.question, context, mode, [
 						{ type: "text", label: answer.trim(), value: answer.trim() },
-					]), scopeState.scope);
+					]), scopeState.scope, contextMessage);
 				}
 
 				const answers = await askChoice(ctx, params.question, context, options, mode, signal, dialogScopeState);
 				if (!answers) {
-					return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
+					return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
 				}
-				return recordResult(ctx, params, buildResult(params.question, context, mode, answers), scopeState.scope);
+				return recordResult(ctx, params, buildResult(params.question, context, mode, answers), scopeState.scope, contextMessage);
 			});
 		},
 

@@ -31,9 +31,13 @@ test('every preview includes context and choice previews include option descript
   const browser = result.stdout.split('BROWSER\n')[1];
   assert.match(browser, /Preview — raw · 2026-12-29 00:00/);
   assert.doesNotMatch(browser, /id: preview-q1|single-select · project/);
+  assert.match(browser, /Context\n {2}Dark themes stay readable in bright rooms\. This sample changes nothing\./);
+  assert.ok(browser.indexOf('Context\n') < browser.indexOf('\nQuestion\n'));
   assert.match(browser, /Which editor theme should the sample use\?/);
   assert.match(browser, /✓ 1\. Dark/);
+  assert.match(browser, /= dark — High contrast in bright rooms\./);
   assert.match(browser, /✓ Feedback: High contrast at night/);
+  assert.doesNotMatch(browser, /Options shown|2\. Light|Softer in dim rooms/);
   assert.match(text, /Name a temporary environment for reviewing a feature/);
   assert.match(text, /🏠\[F1\] Enter submit/);
   assert.match(text, /Your answer\n─{88}\nPreview environment\n─{88}\n🏠\[F1\] Enter submit/);

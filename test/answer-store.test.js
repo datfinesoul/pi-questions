@@ -297,7 +297,19 @@ test("the extension records only when the store is on and trusted", async () => 
     ctx = Object.assign(ui(), {
       cwd: onProject,
       isProjectTrusted: () => true,
-      sessionManager: { getSessionId: () => "session-on" },
+      sessionManager: {
+        getSessionId: () => "session-on",
+        getBranch: () => [{
+          type: "message",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "text", text: "**╭─ ◇ Context for the next question**\n\nStored context.\n\n**╰─ Your choice follows below ↓**" },
+              { type: "toolCall", name: "ask_user_question" },
+            ],
+          },
+        }],
+      },
     });
     const pending = tool.execute("on", { question: "On?", details: "Record me." }, undefined, undefined, ctx);
     for (let i = 0; i < 100 && !ctx.component; i++) {
@@ -318,6 +330,7 @@ test("the extension records only when the store is on and trusted", async () => 
     assert.equal(lines[0].status, "answered");
     assert.equal(lines[0].question, "On?");
     assert.equal(lines[0].details, "Record me.");
+    assert.equal(lines[0].contextMessage, "Stored context.");
     assert.equal(lines[0].mode, "text");
     assert.deepEqual(lines[0].options, []);
     assert.deepEqual(lines[0].answers, [{ type: "text", label: "ready", value: "ready" }]);
