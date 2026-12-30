@@ -196,7 +196,8 @@ test("browser previews, curates with c, tabs to curated, exports with e, and del
 
     // c asks for inline confirmation; Escape cancels without writing.
     await browser.keys("c");
-    assert.match(browser.render(), /Promote raw record q1 to a curated decision\?/);
+    assert.match(browser.render(), /^ Promote to curated\?$/m);
+    assert.doesNotMatch(browser.render(), /Promote raw record q1/);
     await browser.keys("escape");
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
 
@@ -244,7 +245,8 @@ test("browser previews, curates with c, tabs to curated, exports with e, and del
     // hides the promoted question and its curated decision everywhere.
     const deleter = await startBrowser(cwd, commands, "raw");
     await deleter.keys("down", "d");
-    assert.match(deleter.render(), /Delete question q1\?/);
+    assert.match(deleter.render(), /^ Delete record\?$/m);
+    assert.doesNotMatch(deleter.render(), /Delete question q1\?|Delete curated decision d_/);
     assert.match(deleter.render(), /curated decisions are hidden too/);
     assert.match(deleter.render(), /delete marker/);
     await deleter.keys("escape");

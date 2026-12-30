@@ -181,6 +181,18 @@ A `.json` export path writes an array of curated entries with resolved raw recor
 
 The store is not a security boundary and does not redact free text. Do not enter secrets. A path move creates a new project identity. Old records stay under the earlier hash. Malformed JSONL lines are skipped without stopping the command or tool.
 
+#### Clean up deleted records manually
+
+Deletion appends a marker to the file. The marker line has a `deletedRecordId` field. The file keeps the deleted record and the marker. You can compact a file at a command prompt. Stop Pi first. Make a backup copy first. The command removes the marker lines and the records that the markers name:
+
+```sh
+jq -c -s '([.[] | select(.deletedRecordId) | .deletedRecordId]) as $dead | .[] | select(.deletedRecordId | not) | select(.id | IN($dead[]) | not)' answers.jsonl > answers.jsonl.compact
+mv answers.jsonl.compact answers.jsonl
+chmod 600 answers.jsonl
+```
+
+Repeat the command for `answers.jsonl` and for `curated.jsonl`, in the project directory and in the `user` directory, for each store that you want to clean. Do not remove only the marker lines. The deleted records then become visible again. If `jq` reports an error, a line is not JSON. The original file stays unchanged. Remove the malformed lines first, or leave the file unchanged.
+
 ### The rule block
 
 The rule limits questions to missing information or unresolved decisions that materially affect the work. It tells the model not to ask for confirmation of a clear read-only request. Separate access and approval requirements still apply.

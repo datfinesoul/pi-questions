@@ -277,10 +277,8 @@ function createBrowserComponent(options: {
       previewScroll = view.scroll;
       lines.push(...view.out);
     } else if (mode === "confirm-promote" && pendingRaw) {
-      lines.push(truncateToWidth(` Promote raw record ${pendingRaw.id} to a curated decision?`, width));
-      lines.push("");
-      for (const line of wrapTextWithAnsi(pendingRaw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(` ${line}`, width));
-      lines.push(theme.fg("dim", ` ${answerLines(pendingRaw).join("; ")}`));
+      for (const line of wrapTextWithAnsi(pendingRaw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
+      lines.push(theme.fg("muted", ` ${answerLines(pendingRaw).join("; ")}`));
     } else if (mode === "confirm-uncurate" && pendingUncurate) {
       const entry = pendingUncurate.entry;
       for (const line of wrapTextWithAnsi(entry.raw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
@@ -288,15 +286,12 @@ function createBrowserComponent(options: {
       lines.push(theme.fg("muted", " The raw record stays. Readers hide the curated decision."));
     } else if (mode === "confirm-delete" && pendingDelete) {
       const entry = pendingDelete.entry;
-      const label = pendingDelete.tab === "raw" ? `Delete question ${entry.raw.id}?` : `Delete curated decision ${entry.curated.id}?`;
-      lines.push(truncateToWidth(` ${label}`, width));
-      lines.push("");
-      for (const line of wrapTextWithAnsi(entry.raw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(` ${line}`, width));
-      lines.push(theme.fg("dim", ` ${answerLines(entry.raw).join("; ")}`));
+      for (const line of wrapTextWithAnsi(entry.raw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
+      lines.push(theme.fg("muted", ` ${answerLines(entry.raw).join("; ")}`));
       if (pendingDelete.tab === "raw" && data.promoted.has(entry.raw.id)) {
-        lines.push(theme.fg("dim", " Its curated decisions are hidden too."));
+        lines.push(theme.fg("muted", " Its curated decisions are hidden too."));
       }
-      lines.push(theme.fg("dim", " The store keeps a delete marker. History files stay intact."));
+      lines.push(theme.fg("muted", " The store keeps a delete marker. History files stay intact."));
     } else {
       const cursor = clampCursor(tab);
       const view = renderList(width, tab, cursor, listScroll);
@@ -320,8 +315,8 @@ function createBrowserComponent(options: {
       : "";
     let footer: string;
     if (mode === "help") footer = footerFor(["↑↓ scroll · ? / Esc back", "↑↓ · ? / Esc back"], width);
-    else if (mode === "confirm-delete") footer = footerFor(["Enter delete · Esc back", "Enter · Esc back"], width);
-    else if (mode === "confirm-promote") footer = footerFor(["Enter promote · Esc back", "Enter · Esc back"], width);
+    else if (mode === "confirm-delete") footer = footerFor(["Enter delete · Esc back", "Enter · Esc back"], width, "", true);
+    else if (mode === "confirm-promote") footer = footerFor(["Enter promote · Esc back", "Enter · Esc back"], width, "", true);
     else if (mode === "confirm-uncurate") footer = footerFor(["Enter remove curation · Esc back", "Enter · Esc back"], width, "", true);
     else if (mode === "preview") footer = footerFor(tab === "curated"
       ? ["↑↓ scroll · c un-curate · d delete · e export · ← back · Esc back", "↑↓ scroll · ← / Esc back"]
