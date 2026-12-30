@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   answerStoreRoot,
+  promoteRecord,
   readCuratedRecords,
   readRawRecords,
   recordQuestionResult,
@@ -152,7 +153,7 @@ test("questions command reports invalid configuration and missing trust", async 
   });
 });
 
-test("browser previews, promotes with p, tabs to curated, exports with e, and deletes with d", async () => {
+test("browser previews, curates with c, tabs to curated, exports with e, and deletes with d", async () => {
   const dataRoot = await tempDir("pi-questions-command-data-");
   await withDataRoot(dataRoot, async () => {
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
@@ -193,14 +194,14 @@ test("browser previews, promotes with p, tabs to curated, exports with e, and de
     await browser.keys("escape");
     assert.match(browser.render(), /> .*First\?/);
 
-    // p asks for inline confirmation; Escape cancels without writing.
-    await browser.keys("p");
+    // c asks for inline confirmation; Escape cancels without writing.
+    await browser.keys("c");
     assert.match(browser.render(), /Promote raw record q1 to a curated decision\?/);
     await browser.keys("escape");
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
 
-    // p + Enter promotes and stays in the browser.
-    await browser.keys("p", "enter");
+    // c + Enter promotes and stays in the browser.
+    await browser.keys("c", "enter");
     assert.match(browser.render(), /Promoted q1 as curated decision d_/);
     assert.match(browser.render(), /> 2026-12-29 ◆ First\?/);
     assert.doesNotMatch(browser.render(), /\[curated\]/);
@@ -299,6 +300,48 @@ test("browser search filters live, help overlays, and Escape unwinds levels", as
   });
 });
 
+test("browser Tab during search switches tab and keeps searching there", async () => {
+  const dataRoot = await tempDir("pi-questions-command-data-");
+  await withDataRoot(dataRoot, async () => {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const projectPath = await realpath(cwd);
+    const root = answerStoreRoot();
+    const { commands } = await loadExtension();
+    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
+    await record(cwd, "q2", "Second?", "2026-12-29T00:00:02.000Z");
+    await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", id: "d1" });
+
+    const browser = await startBrowser(cwd, commands, "raw");
+    await browser.keys("/", "s", "e", "c");
+    assert.match(browser.render(), /Questions — Raw · project · 2 raw · 1 curated · filter "sec"/);
+    assert.match(browser.render(), /Second\?/);
+    assert.doesNotMatch(browser.render(), /First\?/);
+
+    // Tab switches to Curated and keeps searching: the same query filters
+    // the curated records at once, and typing keeps refining it there.
+    await browser.keys("tab");
+    let view = browser.render();
+    assert.match(view, /Questions — Curated · project · 2 raw · 1 curated · filter "sec"/);
+    assert.match(view, /Search: sec/);
+    assert.match(view, /Second\?/);
+    await browser.keys("o");
+    assert.match(browser.render(), /Search: seco/);
+    assert.match(browser.render(), /Second\?/);
+    // Tab again switches back to Raw, still searching.
+    await browser.keys("tab");
+    assert.match(browser.render(), /Questions — Raw/);
+    assert.match(browser.render(), /Search: seco/);
+    // Enter leaves search input and keeps the filter on the current tab.
+    await browser.keys("enter");
+    assert.match(browser.render(), /Questions — Raw/);
+    assert.match(browser.render(), /Second\?/);
+    assert.doesNotMatch(browser.render(), /First\?/);
+    await browser.keys("escape", "escape");
+    await browser.done;
+    assert.equal(browser.notes.length, 0);
+  });
+});
+
 test("browser handles the user scope", async () => {
   const dataRoot = await tempDir("pi-questions-command-data-");
   await withDataRoot(dataRoot, async () => {
@@ -335,7 +378,7 @@ test("browser handles the user scope", async () => {
     await browser.keys("f1");
     assert.match(browser.render(), /Questions — Raw · user/);
     assert.match(browser.render(), /Global preference\?/);
-    await browser.keys("p", "enter");
+    await browser.keys("c", "enter");
     assert.equal((await readCuratedRecords(root, projectPath, "user")).records.length, 1);
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
     await browser.keys("escape");
@@ -357,7 +400,7 @@ test("browser preview actions, delete cancel, and search enter keep the filter",
     const browser = await startBrowser(cwd, commands, "raw");
     // Double Enter on the confirm cannot promote twice: leaving confirm mode
     // turns the second Enter into opening the preview.
-    await browser.keys("p", "enter", "enter");
+    await browser.keys("c", "enter", "enter");
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
     assert.match(browser.render(), /Preview — raw/);
     // Help opens from the preview and returns to it.
@@ -365,15 +408,22 @@ test("browser preview actions, delete cancel, and search enter keep the filter",
     assert.match(browser.render(), /Tab switches between Raw and Curated/);
     await browser.keys("escape");
     assert.match(browser.render(), /Preview — raw/);
-    // Cancelling a promote opened from the preview returns to the preview.
-    await browser.keys("p", "escape");
+    // The previewed record is curated now, so c toggles the other way:
+    // cancelling the remove-curation returns to the preview unchanged.
+    await browser.keys("c");
+    assert.match(browser.render(), /^ Remove curation\?$/m);
+    await browser.keys("escape");
     assert.match(browser.render(), /Preview — raw/);
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
-    // Tab leaves the preview for the curated tab; p there only explains itself.
+    // Tab leaves the preview for the curated tab; c there removes that decision.
     await browser.keys("tab");
     assert.match(browser.render(), /Questions — Curated/);
-    await browser.keys("right", "p");
-    assert.match(browser.render(), /Promote applies to raw records/);
+    await browser.keys("right", "c");
+    assert.match(browser.render(), /^ Remove curation\?$/m);
+    assert.doesNotMatch(browser.render(), /Remove curated decision d_|Remove curation from question/);
+    assert.match(browser.render(), /The raw record stays/);
+    await browser.keys("escape");
+    assert.match(browser.render(), /Preview — curated/);
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
     await browser.keys("escape", "escape");
     await browser.done;
@@ -399,6 +449,46 @@ test("browser preview actions, delete cancel, and search enter keep the filter",
     await second.keys("escape");
     await second.done;
     assert.equal(second.notes.length, 0);
+  });
+});
+
+test("browser c toggles curation off from raw and curated rows and keeps the raw records", async () => {
+  const dataRoot = await tempDir("pi-questions-command-data-");
+  await withDataRoot(dataRoot, async () => {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const projectPath = await realpath(cwd);
+    const root = answerStoreRoot();
+    const { commands } = await loadExtension();
+    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
+    await record(cwd, "q2", "Second?", "2026-12-29T00:00:02.000Z");
+
+    const browser = await startBrowser(cwd, commands, "raw");
+    // c curates the newest record (q2); a second c on the ◆ row removes the
+    // curation instead of promoting again, after an Escape-cancelled round.
+    await browser.keys("c", "enter");
+    assert.match(browser.render(), /> 2026-12-29 ◆ Second\?/);
+    await browser.keys("c");
+    assert.match(browser.render(), /^ Remove curation\?$/m);
+    await browser.keys("escape");
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
+    await browser.keys("c", "enter");
+    assert.match(browser.render(), /Removed curation from question q2\./);
+    assert.doesNotMatch(browser.render(), /◆/);
+    assert.match(browser.render(), /2 raw · 0 curated/);
+    assert.equal((await readRawRecords(root, projectPath, "project")).records.length, 2);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
+
+    // The toggle curates again, and c on the curated row removes just it.
+    await browser.keys("c", "enter");
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
+    await browser.keys("tab", "c", "enter");
+    assert.match(browser.render(), /Removed curated decision d_/);
+    assert.match(browser.render(), /No current curated project decisions yet/);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
+    assert.equal((await readRawRecords(root, projectPath, "project")).records.length, 2);
+    await browser.keys("escape");
+    await browser.done;
+    assert.match(browser.notes.at(-1).message, /Removed curated decision d_/);
   });
 });
 

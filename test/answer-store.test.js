@@ -21,6 +21,7 @@ import {
   readRawRecords,
   recordQuestionResult,
   resolveStoreState,
+  unpromoteRecord,
   writeExport,
 } from "../src/answer-store.ts";
 import { parseConfig } from "../src/decision-rule.ts";
@@ -265,6 +266,31 @@ test("delete appends tombstones that hide raw records, their curated decisions, 
   const curatedText = await readFile(join(root, "projects", projectHash(projectPath), "curated.jsonl"), "utf8");
   assert.match(curatedText, /"deletedRecordId":"d1"/);
   assert.match(curatedText, /"deletedRecordId":"d2"/);
+});
+
+test("unpromote tombstones every curated record of a raw record and keeps the raw record", async () => {
+  const root = await tempDir("pi-questions-root-");
+  const projectPath = "/canonical/project";
+  for (const [id, question] of [["q1", "First question?"], ["q2", "Second question?"]]) {
+    await recordQuestionResult({
+      root, projectPath, scope: "project", id, timestamp: "2026-12-29T00:00:01.000Z",
+      details: { status: "answered", question, mode: "text", answers: [{ type: "text", label: "Yes", value: "Yes" }] },
+    });
+  }
+  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1" });
+  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1b" });
+  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", id: "d2" });
+
+  const removed = await unpromoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1" });
+  assert.deepEqual(removed.removedCuratedIds, ["d1", "d1b"]);
+  assert.deepEqual((await readCuratedRecords(root, projectPath, "project")).records.map((record) => record.id), ["d2"]);
+  assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id).sort(), ["q1", "q2"]);
+
+  // Un-curating again is a no-op, and the record can be promoted afresh.
+  assert.deepEqual((await unpromoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1" })).removedCuratedIds, []);
+  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d3" });
+  assert.deepEqual((await readCuratedRecords(root, projectPath, "project")).records.map((record) => record.id), ["d2", "d3"]);
+  await assert.rejects(() => unpromoteRecord({ root, projectPath, scope: "project", sourceRecordId: "missing" }), /was not found/);
 });
 
 test("store state is disabled for untrusted projects and missing cwd", async () => {

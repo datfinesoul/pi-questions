@@ -229,6 +229,32 @@ export async function promoteRecord(input: CuratedRecordInput) {
   return { path, record };
 }
 
+// Un-curating appends the same tombstone markers as deleting one curated
+// record, for every current curated record sourced from the raw record.
+// The raw record stays, so the record can be promoted again later.
+export async function unpromoteRecord(input: {
+  root: string;
+  projectPath: string;
+  scope: AnswerStoreScope;
+  sourceRecordId: string;
+  timestamp?: string;
+  id?: string;
+}) {
+  const raw = await readRawRecords(input.root, input.projectPath, input.scope);
+  if (!raw.records.some((record) => record.id === input.sourceRecordId)) {
+    throw new Error(`Raw record ${input.sourceRecordId} was not found in the ${input.scope} store.`);
+  }
+  const curated = await readCuratedRecords(input.root, input.projectPath, input.scope);
+  const path = curatedPath(input.root, input.projectPath, input.scope);
+  const removedCuratedIds: string[] = [];
+  for (const record of curated.records.filter((candidate) => candidate.sourceRecordId === input.sourceRecordId)) {
+    const marker = tombstoneRecord({ ...input, source: "curated", recordId: record.id }, record.id);
+    await appendJsonl(path, marker);
+    removedCuratedIds.push(record.id);
+  }
+  return { path, removedCuratedIds };
+}
+
 export function sortNewest(records: any[]): any[] {
   return records
     .map((record, index) => ({ record, index }))

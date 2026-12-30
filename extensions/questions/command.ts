@@ -12,6 +12,7 @@ import {
   resolveCurated,
   resolveStoreState,
   sortNewest,
+  unpromoteRecord,
   writeExport,
 } from "../../src/answer-store.ts";
 
@@ -21,7 +22,7 @@ import {
 // and promoting several records needs no reopening.
 
 type BrowserTab = "raw" | "curated";
-type BrowserMode = "list" | "preview" | "confirm-promote" | "confirm-delete" | "help";
+type BrowserMode = "list" | "preview" | "confirm-promote" | "confirm-uncurate" | "confirm-delete" | "help";
 
 interface BrowserData {
   rawEntries: any[];
@@ -121,7 +122,7 @@ const HELP_LINES = [
   "↑↓ move between records (wraps at the ends).",
   "Tab switches between Raw and Curated.",
   "→ or Enter opens the preview. ← or Esc returns.",
-  "p promotes the selected raw record to a curated decision.",
+  "c toggles curation: it curates an uncurated raw record, or removes the curation from a curated one.",
   "d deletes the selected record with a store marker. Readers hide it.",
   "e exports curated decisions (curated tab and its preview).",
   "/ searches the question, details, options, and answers.",
@@ -156,6 +157,7 @@ function createBrowserComponent(options: {
   let helpReturn: BrowserMode = "list";
   let confirmReturn: BrowserMode = "list";
   let pendingRaw: any;
+  let pendingUncurate: { tab: BrowserTab; entry: any } | undefined;
   let pendingDelete: { tab: BrowserTab; entry: any } | undefined;
   const notes: string[] = [];
 
@@ -223,10 +225,12 @@ function createBrowserComponent(options: {
     return viewport(rows, cursor, scroll, maxView());
   }
 
-  function footerFor(candidates: string[], width: number, prefix = ""): string {
+  function footerFor(candidates: string[], width: number, prefix = "", highlight = false): string {
     const prefixWidth = visibleWidth(prefix);
     const footer = candidates.find((text) => visibleWidth(text) + prefixWidth + 1 <= width) ?? "Esc close";
-    const hint = prefix ? theme.fg("dim", footer) : theme.fg("dim", ` ${footer}`);
+    const hint = highlight
+      ? (prefix ? theme.fg("accent", theme.bold(footer)) : theme.fg("accent", theme.bold(` ${footer}`)))
+      : (prefix ? theme.fg("dim", footer) : theme.fg("dim", ` ${footer}`));
     return truncateToWidth(`${prefix}${hint}`, width);
   }
 
@@ -239,6 +243,7 @@ function createBrowserComponent(options: {
     if (mode === "help") title = ` Questions — ${currentScope} · help`;
     else if (mode === "confirm-delete") title = " Delete record?";
     else if (mode === "confirm-promote") title = " Promote to curated?";
+    else if (mode === "confirm-uncurate") title = " Remove curation?";
     else if (mode === "preview" && previewEntry) title = ` Preview — ${tab} · ${String(previewEntry.raw?.timestamp ?? "").slice(0, 16).replace("T", " ")}`;
     else title = ` Questions — ${tab === "raw" ? "Raw" : "Curated"} · ${currentScope} · ${data.rawCount} raw · ${data.curatedCount} curated${data.invalid ? ` · ${data.invalid} malformed skipped` : ""}${query ? ` · filter "${shortText(query, 24)}"` : ""}`;
     if (mode === "preview" && previewEntry) {
@@ -276,6 +281,11 @@ function createBrowserComponent(options: {
       lines.push("");
       for (const line of wrapTextWithAnsi(pendingRaw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(` ${line}`, width));
       lines.push(theme.fg("dim", ` ${answerLines(pendingRaw).join("; ")}`));
+    } else if (mode === "confirm-uncurate" && pendingUncurate) {
+      const entry = pendingUncurate.entry;
+      for (const line of wrapTextWithAnsi(entry.raw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(theme.fg("muted", ` ${line}`), width));
+      lines.push(theme.fg("muted", ` ${answerLines(entry.raw).join("; ")}`));
+      lines.push(theme.fg("muted", " The raw record stays. Readers hide the curated decision."));
     } else if (mode === "confirm-delete" && pendingDelete) {
       const entry = pendingDelete.entry;
       const label = pendingDelete.tab === "raw" ? `Delete question ${entry.raw.id}?` : `Delete curated decision ${entry.curated.id}?`;
@@ -298,6 +308,10 @@ function createBrowserComponent(options: {
     if (statusLine) lines.push(truncateToWidth(theme.fg("success", ` ${statusLine}`), width));
 
     const switchHint = tab === "raw" ? "Tab curated" : "Tab raw";
+    // The c hint names the toggle's effect on the selected record.
+    const selectedEntry = mode === "preview" ? previewEntry : currentEntry();
+    const selectedCurated = tab === "curated" || Boolean(selectedEntry?.raw?.id && data.promoted.has(selectedEntry.raw.id));
+    const curateHint = selectedCurated ? "c un-curate" : "c curate";
     const scopeIcon = currentScope === "user" ? "👤" : "🏠";
     // Like the ask dialogs, the scope icon and [F1] hint lead the footer on
     // screens where F1 switches scope (list and search).
@@ -308,12 +322,13 @@ function createBrowserComponent(options: {
     if (mode === "help") footer = footerFor(["↑↓ scroll · ? / Esc back", "↑↓ · ? / Esc back"], width);
     else if (mode === "confirm-delete") footer = footerFor(["Enter delete · Esc back", "Enter · Esc back"], width);
     else if (mode === "confirm-promote") footer = footerFor(["Enter promote · Esc back", "Enter · Esc back"], width);
+    else if (mode === "confirm-uncurate") footer = footerFor(["Enter remove curation · Esc back", "Enter · Esc back"], width, "", true);
     else if (mode === "preview") footer = footerFor(tab === "curated"
-      ? ["↑↓ scroll · d delete · e export · ← back · Esc back", "↑↓ scroll · ← / Esc back"]
-      : ["↑↓ scroll · p promote · d delete · ← back · Esc back", "↑↓ scroll · ← back · Esc back"], width);
-    else if (searching) footer = footerFor(["Type to filter · Enter keep · Esc clear · ↑↓ move", "Enter keep · Esc clear"], width, scopePrefix);
+      ? ["↑↓ scroll · c un-curate · d delete · e export · ← back · Esc back", "↑↓ scroll · ← / Esc back"]
+      : [`↑↓ scroll · ${curateHint} · d delete · ← back · Esc back`, "↑↓ scroll · ← back · Esc back"], width);
+    else if (searching) footer = footerFor(["Type to filter · Tab switch tab · Enter keep · Esc clear · ↑↓ move", "Enter keep · Esc clear"], width, scopePrefix);
     else footer = footerFor([
-      `↑↓ move · ${switchHint} · → preview · p promote · d delete · / search · ? help · Esc close`,
+      `↑↓ move · ${switchHint} · → preview · ${curateHint} · d delete · / search · ? help · Esc close`,
       `↑↓ move · ${switchHint} · → preview · ? help · Esc close`,
       "Tab switch · → preview · Esc close",
       "Esc close",
@@ -344,13 +359,54 @@ function createBrowserComponent(options: {
     tui.requestRender();
   }
 
-  function startPromote(fromPreview: boolean) {
+  // c is the one curation toggle: it opens the promote confirmation for an
+  // uncurated raw record and the remove-curation confirmation otherwise.
+  function startToggleCuration(fromPreview: boolean) {
     const entry = fromPreview ? previewEntry : currentEntry();
     if (!entry) return;
-    if (tab === "curated") { statusLine = "Promote applies to raw records. Switch with Tab."; return; }
-    pendingRaw = entry.raw;
     confirmReturn = fromPreview ? "preview" : "list";
-    mode = "confirm-promote";
+    if (tab === "curated" || data.promoted.has(entry.raw.id)) {
+      pendingUncurate = { tab, entry };
+      mode = "confirm-uncurate";
+    } else {
+      pendingRaw = entry.raw;
+      mode = "confirm-promote";
+    }
+  }
+
+  async function applyUncurate() {
+    if (!pendingUncurate) return;
+    busy = true;
+    try {
+      let note: string;
+      if (pendingUncurate.tab === "raw") {
+        await unpromoteRecord({
+          root: state.root,
+          projectPath: state.projectPath,
+          scope: normalizeScope(currentScope),
+          sourceRecordId: pendingUncurate.entry.raw.id,
+        });
+        note = `Removed curation from question ${pendingUncurate.entry.raw.id}.`;
+      } else {
+        await deleteRecord({
+          root: state.root,
+          projectPath: state.projectPath,
+          scope: normalizeScope(currentScope),
+          source: "curated",
+          recordId: pendingUncurate.entry.curated.id,
+        });
+        note = `Removed curated decision ${pendingUncurate.entry.curated.id} for question ${pendingUncurate.entry.raw.id}.`;
+      }
+      notes.push(note);
+      statusLine = note;
+      data = await reload(currentScope);
+    } catch (error) {
+      statusLine = `pi-questions: ${(error as Error).message}`;
+    } finally {
+      busy = false;
+      pendingUncurate = undefined;
+    }
+    tui.requestRender();
   }
 
   async function applyDelete() {
@@ -418,7 +474,7 @@ function createBrowserComponent(options: {
   }
 
   function handleActionKey(dataKey: string, fromPreview: boolean): boolean {
-    if (matchesKey(dataKey, "p")) { startPromote(fromPreview); return true; }
+    if (matchesKey(dataKey, "c")) { startToggleCuration(fromPreview); return true; }
     if (matchesKey(dataKey, "d")) { startDelete(fromPreview); return true; }
     if (matchesKey(dataKey, "e")) { startExport(fromPreview); return true; }
     return false;
@@ -441,7 +497,10 @@ function createBrowserComponent(options: {
 
     if (searching && mode === "list") {
       if (matchesKey(input, Key.escape)) { searching = false; query = ""; cursors[tab] = 0; }
-      else if (matchesKey(input, Key.enter) || matchesKey(input, Key.tab)) searching = false;
+      else if (matchesKey(input, Key.enter)) searching = false;
+      // Tab switches Raw/Curated and keeps searching: the query is live,
+      // so it filters the other tab's records immediately.
+      else if (matchesKey(input, Key.tab)) { tab = tab === "raw" ? "curated" : "raw"; cursors[tab] = 0; listScroll = 0; }
       else if (matchesKey(input, Key.backspace)) { query = query.slice(0, -1); cursors[tab] = 0; }
       else if (matchesKey(input, Key.up)) moveCursor(tab, -1);
       else if (matchesKey(input, Key.down)) moveCursor(tab, 1);
@@ -460,6 +519,17 @@ function createBrowserComponent(options: {
         return;
       }
       if (matchesKey(input, Key.escape)) mode = confirmReturn;
+      tui.requestRender();
+      return;
+    }
+
+    if (mode === "confirm-uncurate") {
+      if (matchesKey(input, Key.enter)) {
+        mode = confirmReturn;
+        void applyUncurate();
+        return;
+      }
+      if (matchesKey(input, Key.escape)) { pendingUncurate = undefined; mode = confirmReturn; }
       tui.requestRender();
       return;
     }
