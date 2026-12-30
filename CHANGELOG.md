@@ -13,6 +13,10 @@ All notable changes to this project are documented in this file. The format foll
 - Add the human `/questions` command for status, raw and curated browsing, promotion, corrections, and Markdown or JSON export.
 - Add the optional `scope` argument to `ask_user_question` to record a result in the project or user store. Show a project or user store icon and an F1 hint in the dialog footer while the store is on. Press F1 in the dialog to switch scope before submitting.
 
+### Changed
+
+- Replace the nested `/questions` menus with one browser. Tab switches between raw records and curated decisions. Right arrow and Enter open a preview with the full question and answer. The keys `p`, `c`, and `e` promote, correct, and export. The `/` key searches records as you type. The browser lists answered records only. A `◆` icon marks an already promoted raw record.
+
 ## [0.9.0] - 2026-12-03
 
 ### Added

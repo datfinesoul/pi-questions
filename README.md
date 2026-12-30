@@ -166,12 +166,14 @@ Use the human `/questions` command to browse records and manage curated decision
 
 | Command | Behavior |
 | --- | --- |
-| `/questions` | Open a menu for status, raw records, curated records, and export. |
+| `/questions` | Open the questions browser on the raw records tab. |
 | `/questions status` | Show the setting, store directory, project path, and record counts. |
 | `/questions raw` | Select a raw record and show details, promote it, or promote it as a correction. |
 | `/questions curated` | Select a current curated decision and show its details. |
 | `/questions export [path]` | Export current curated decisions to a Markdown or JSON file. Without a path, the command asks for one. |
 | `/questions user ...` | Run the same action for the user scope. |
+
+The browser shows the question and the answer in each row. The browser lists answered records only. Cancelled and unavailable results stay in the store. A `◆` icon marks a promoted raw record. Press Right arrow or Enter to open a full preview of the selected record. Press Tab to switch between raw records and curated decisions. Press `p` to promote a raw record to a curated decision. Press `c` to correct a curated decision with the selected raw record. Press `e` to export curated decisions. Press `/` to search the question, details, options, and answers as you type. Press `?` to show all keys. Press Escape to go back, clear the search, or close the browser. The browser stays open after a promotion or correction.
 
 A promotion appends a curated record that points to the raw record. A correction appends a new curated record that names the earlier curated record. The earlier records stay in the file. Curated queries and exports return current records by default.
 
@@ -236,7 +238,7 @@ npm run pack:check
 
 Use `pnpm test` and `pnpm run pack:check` with pnpm. The deterministic tests use dependency-free host doubles and Node.js type stripping. Set `PI_CODING_AGENT_ENTRY` to an installed Pi `dist/index.js` to enable tests with real host modules. Without that variable, installed-Pi tests and real-component preview tests report skips. Lightweight unit tests remain dependency-free.
 
-`npm run preview` requires `PI_CODING_AGENT_ENTRY` and renders all four samples with the installed Pi UI components. Each invocation loads current working-tree code, so preview generation needs no `/reload`. Missing Pi setup stops generation. For live terminal checks, run `/reload` after the final extension edits. See [Preview dialogs](CONTRIBUTING.md#preview-dialogs) for commands and PR requirements.
+`npm run preview` requires `PI_CODING_AGENT_ENTRY` and renders all five samples with the installed Pi UI components. Each invocation loads current working-tree code, so preview generation needs no `/reload`. Missing Pi setup stops generation. For live terminal checks, run `/reload` after the final extension edits. See [Preview dialogs](CONTRIBUTING.md#preview-dialogs) for commands and PR requirements.
 
 Manual checks remain necessary. Run `/reload`, then test the startup offer, text, both choice modes, custom text, one option with custom text, cancellation, terminal resizing, and focus with your terminal and theme. Check all three startup choices and Escape in a disposable project. Test the optional retry with an unmatched question announcement and verify that a second omission produces a warning, not another retry. Check regular and fullscreen modes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

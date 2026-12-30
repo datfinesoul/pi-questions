@@ -36,6 +36,8 @@ if (args.length !== 0 && (args.length !== 2 || args[0] !== '--width' || !Number.
       const lines = await host.question(params, keys, width);
       output.push(`${label}\n${lines.join('\n')}\n`);
     }
+    const browserLines = await host.browser(width);
+    output.push(`BROWSER\n${browserLines.join('\n')}\n`);
     console.log(output.join('\n'));
   } catch (error) {
     console.error(`Cannot generate previews: ${error.message}`);

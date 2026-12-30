@@ -40,7 +40,7 @@ npm run preview
 npm run preview -- --width 40
 ```
 
-The command renders the startup offer and text, single-select, and multi-select examples from the current UI code. Include all four current samples when you create or update a pull request description. It requires an installed Pi and uses that installation's real UI components, including the text editor. Missing or invalid setup stops preview generation instead of using substitute components. Use `--width` with an integer from 20 to 240. The default width is 88 columns.
+The command renders the startup offer, text, single-select, multi-select, and questions-browser examples from the current UI code. Include all five current samples when you create or update a pull request description. It requires an installed Pi and uses that installation's real UI components, including the text editor. Missing or invalid setup stops preview generation instead of using substitute components. Use `--width` with an integer from 20 to 240. The default width is 88 columns.
 
 Each command loads the current working-tree extension in a fresh process. `/reload` is not required for preview generation. The output omits colors and terminal control markers but preserves the real component layout.
 

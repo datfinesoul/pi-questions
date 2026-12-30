@@ -4,9 +4,11 @@ import { stripTypeScriptTypes } from "node:module";
 // Dependency-free host doubles keep the deterministic suite runnable without Pi.
 const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
 const tui = dataUrl(`
-export const Key = { up: 'up', down: 'down', enter: 'enter', escape: 'escape', space: 'space', f1: 'f1' };
+export const Key = { up: 'up', down: 'down', left: 'left', right: 'right', enter: 'enter', escape: 'escape', space: 'space', tab: 'tab', backspace: 'backspace', f1: 'f1' };
 export const matchesKey = (data, key) => data === key;
 export const isKeyRelease = () => false;
+export const decodeKittyPrintable = () => undefined;
+export const visibleWidth = (text) => Array.from(String(text).replace(/\x1b\[[0-9;]*m/g, '')).length;
 export const truncateToWidth = (text, width) => Array.from(text).slice(0, width).join('');
 export const wrapTextWithAnsi = (text, width) => {
   const chars = Array.from(text), lines = [];

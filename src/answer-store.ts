@@ -189,7 +189,7 @@ export function resolveCurated(curated: any[], raw: any[]): any[] {
     .filter((entry) => entry.raw);
 }
 
-function answerText(raw: any): string {
+export function answerText(raw: any): string {
   const answers = Array.isArray(raw.answers) ? raw.answers : [];
   if (answers.length === 0) return raw.message ? String(raw.message) : "";
   return answers
@@ -201,7 +201,7 @@ function answerText(raw: any): string {
     .join("; ");
 }
 
-function matchesQuery(record: any, query: string | undefined): boolean {
+export function matchesQuery(record: any, query: string | undefined): boolean {
   if (!query) return true;
   const needle = query.toLowerCase();
   const parts: unknown[] = [

@@ -10,7 +10,7 @@ import {
   readRawRecords,
   recordQuestionResult,
 } from "../src/answer-store.ts";
-import { loadExtension } from "./helpers/extension.js";
+import { loadExtension, tick } from "./helpers/extension.js";
 
 async function tempDir(prefix) {
   return mkdtemp(join(tmpdir(), prefix));
@@ -36,29 +36,66 @@ async function projectWithConfig(config) {
   return cwd;
 }
 
-function host(cwd, picks = [], inputs = []) {
+function host(cwd, inputs = []) {
   const notes = [];
-  let pickIndex = 0;
   let inputIndex = 0;
   const ctx = {
     cwd,
     isProjectTrusted: () => true,
     ui: {
       notify: (message, level) => notes.push({ message, level }),
-      select: async (_title, options) => {
-        const pick = picks[pickIndex++];
-        if (pick === undefined || pick === null) return undefined;
-        if (typeof pick === "function") return pick(options);
-        return options.find((option) => option === pick)
-          ?? options.find((option) => option.includes(pick));
-      },
       input: async () => inputs[inputIndex++],
     },
   };
   return { ctx, notes };
 }
 
-async function record(cwd, id, question, timestamp) {
+// Capture the custom browser component so tests can drive handleInput like a
+// terminal. Key names match the test-double Key values ('down', 'tab', ...).
+async function startBrowser(cwd, commands, args = "", inputs = []) {
+  const notes = [];
+  let inputIndex = 0;
+  let component;
+  let signalOpen;
+  const opened = new Promise((resolve) => { signalOpen = resolve; });
+  const ctx = {
+    cwd,
+    mode: "tui",
+    hasUI: true,
+    isProjectTrusted: () => true,
+    ui: {
+      notify: (message, level) => notes.push({ message, level }),
+      input: async () => inputs[inputIndex++],
+      custom(factory) {
+        return new Promise((resolve) => {
+          const done = (value) => { component?.dispose?.(); resolve(value); };
+          component = factory(
+            { requestRender() {}, terminal: { rows: 24, columns: 80 } },
+            { fg: (_color, text) => text, bold: (text) => text },
+            {},
+            done,
+          );
+          signalOpen();
+        });
+      },
+    },
+  };
+  const handlerPromise = commands.get("questions").handler(args, ctx);
+  await opened;
+  // File appends behind promote/correct settle over a few macrotasks.
+  async function settle() { for (let i = 0; i < 10; i++) { await tick(); await new Promise((resolve) => setTimeout(resolve, 5)); } }
+  async function keys(...sent) {
+    for (const key of sent) {
+      component.handleInput(key);
+      await settle();
+    }
+  }
+  const render = () => component.render(80).join("\n");
+  async function send(key) { component.handleInput(key); await settle(); }
+  return { ctx, notes, keys, send, render, done: handlerPromise };
+}
+
+async function record(cwd, id, question, timestamp, answers) {
   const root = answerStoreRoot();
   const projectPath = await realpath(cwd);
   return recordQuestionResult({
@@ -72,7 +109,7 @@ async function record(cwd, id, question, timestamp) {
       question,
       context: `${question} details`,
       mode: "text",
-      answers: [{ type: "text", label: `Answer for ${question}`, value: `Answer for ${question}` }],
+      answers: answers ?? [{ type: "text", label: `Answer for ${question}`, value: `Answer for ${question}` }],
     },
   });
 }
@@ -114,7 +151,7 @@ test("questions command reports invalid configuration and missing trust", async 
   });
 });
 
-test("questions command browses raw and curated records, promotes, corrects, and exports", async () => {
+test("browser previews, promotes with p, corrects with c, tabs to curated, and exports with e", async () => {
   const dataRoot = await tempDir("pi-questions-command-data-");
   await withDataRoot(dataRoot, async () => {
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
@@ -123,85 +160,128 @@ test("questions command browses raw and curated records, promotes, corrects, and
     await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
     await record(cwd, "q2", "Second?", "2026-12-29T00:00:02.000Z");
     const { commands } = await loadExtension();
-    const command = commands.get("questions");
 
-    const detailsHost = host(cwd);
-    detailsHost.ctx.ui.select = async (_title, options) => {
-      if (options.includes("Show details")) return "Show details";
-      return options.find((option) => option.includes("First?"));
-    };
-    await command.handler("raw", detailsHost.ctx);
-    assert.match(detailsHost.notes.at(-1).message, /question: First\?/);
-    assert.match(detailsHost.notes.at(-1).message, /answers: Answer for First\?/);
+    const exportPath = join(cwd, "reports", "decisions.md");
+    const browser = await startBrowser(cwd, commands, "", [exportPath]);
 
-    const promoteHost = host(cwd);
-    promoteHost.ctx.ui.select = async (_title, options) => {
-      if (options.includes("Promote to curated decisions")) return "Promote to curated decisions";
-      return options.find((option) => option.includes("First?"));
-    };
-    await command.handler("raw", promoteHost.ctx);
-    assert.match(promoteHost.notes.at(-1).message, /Promoted q1 as curated decision d_/);
+    // Opens straight into the raw list, newest first, answers visible inline.
+    let view = browser.render();
+    assert.ok(view.split("\n")[0].startsWith("─"));
+    assert.ok(view.split("\n").at(-1).startsWith("─"));
+    assert.match(view, /Questions — Raw · project · 2 raw · 0 curated/);
+    assert.match(view, /> 2026-12-29 Second\? → Answer for Second\?/);
+    assert.doesNotMatch(view, /answered|cancelled/);
+    assert.match(view, /Tab curated/);
+
+    // Move to q1 and open its preview; the full question and answer show.
+    await browser.keys("down");
+    assert.match(browser.render(), /> .*First\?/);
+    await browser.keys("right");
+    view = browser.render();
+    assert.match(view, /Preview — raw/);
+    assert.match(view, /Question\n {2}First\?/);
+    assert.match(view, /Answers\n {2}✓ Answer for First\?/);
+    assert.match(view, /id: q1/);
+    await browser.keys("escape");
+    assert.match(browser.render(), /> .*First\?/);
+
+    // p asks for inline confirmation; Escape cancels without writing.
+    await browser.keys("p");
+    assert.match(browser.render(), /Promote raw record q1 to a curated decision\?/);
+    await browser.keys("escape");
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
+
+    // p + Enter promotes and stays in the browser.
+    await browser.keys("p", "enter");
+    assert.match(browser.render(), /Promoted q1 as curated decision d_/);
+    assert.match(browser.render(), /> 2026-12-29 ◆ First\?/);
+    assert.doesNotMatch(browser.render(), /\[curated\]/);
     let curated = (await readCuratedRecords(root, projectPath, "project")).records;
     assert.equal(curated.length, 1);
     const firstCurated = curated[0];
     assert.equal(firstCurated.sourceRecordId, "q1");
     assert.equal(firstCurated.corrects, undefined);
 
-    const correctionHost = host(cwd);
-    correctionHost.ctx.ui.select = async (title, options) => {
-      if (options.includes("Promote as correction")) return "Promote as correction";
-      if (title.includes("correct")) return options.find((option) => option.includes("First?"));
-      return options.find((option) => option.includes("Second?"));
-    };
-    await command.handler("raw", correctionHost.ctx);
-    assert.match(correctionHost.notes.at(-1).message, /correction of d_/);
+    // c on q2 opens curated targets in place; Enter corrects the q1 decision.
+    await browser.keys("up", "c");
+    assert.match(browser.render(), /Correct a curated decision/);
+    assert.match(browser.render(), /Correct with: Second\?/);
+    await browser.keys("enter");
+    assert.match(browser.render(), /Promoted q2 as a correction of d_/);
     curated = (await readCuratedRecords(root, projectPath, "project")).records;
     assert.equal(curated.length, 2);
     assert.equal(curated[1].sourceRecordId, "q2");
     assert.equal(curated[1].corrects, firstCurated.id);
 
-    const curatedHost = host(cwd);
-    curatedHost.ctx.ui.select = async (_title, options) => options.find((option) => option.includes("Second?"));
-    await command.handler("curated", curatedHost.ctx);
-    assert.match(curatedHost.notes.at(-1).message, /curated id: d_/);
-    assert.match(curatedHost.notes.at(-1).message, /corrects: d_/);
-    assert.match(curatedHost.notes.at(-1).message, /question: Second\?/);
-
-    const statusHost = host(cwd);
-    await command.handler("status", statusHost.ctx);
-    assert.match(statusHost.notes.at(-1).message, /Project raw records: 2/);
-    assert.match(statusHost.notes.at(-1).message, /Project current curated records: 1/);
-
-    const exportPath = join(cwd, "reports", "decisions.md");
-    const exportHost = host(cwd);
-    await command.handler(`export ${exportPath}`, exportHost.ctx);
-    assert.match(exportHost.notes.at(-1).message, new RegExp(`Exported curated project decisions to ${exportPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    // Tab switches to curated; e closes and runs the export prompt.
+    await browser.keys("tab");
+    view = browser.render();
+    assert.match(view, /Questions — Curated · project · 2 raw · 1 curated/);
+    assert.match(view, /Second\? → Answer for Second\?/);
+    await browser.keys("e");
+    await browser.done;
+    assert.match(browser.notes[0].message, /Promoted q1 as curated decision d_/);
+    assert.match(browser.notes[1].message, /Promoted q2 as a correction of d_/);
+    assert.match(browser.notes.at(-1).message, new RegExp(`Exported curated project decisions to ${exportPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
     const markdown = await readFile(exportPath, "utf8");
     assert.match(markdown, /## Second question|## Second\?/);
     assert.match(markdown, /Corrects: `d_/);
     assert.doesNotMatch(markdown, /## First\?/);
 
+    // The status and direct export subcommands keep their old behavior.
+    const statusHost = host(cwd);
+    await commands.get("questions").handler("status", statusHost.ctx);
+    assert.match(statusHost.notes.at(-1).message, /Project raw records: 2/);
+    assert.match(statusHost.notes.at(-1).message, /Project current curated records: 1/);
+
     const jsonPath = join(cwd, "decisions.json");
-    const jsonHost = host(cwd);
-    await command.handler(`export ${jsonPath}`, jsonHost.ctx);
+    const exportHost = host(cwd);
+    await commands.get("questions").handler(`export ${jsonPath}`, exportHost.ctx);
     const json = JSON.parse(await readFile(jsonPath, "utf8"));
     assert.equal(json.length, 1);
     assert.equal(json[0].record.id, "q2");
     assert.equal(json[0].corrects, firstCurated.id);
-
-    const menuHost = host(cwd, ["Status"]);
-    await command.handler("", menuHost.ctx);
-    assert.match(menuHost.notes.at(-1).message, /Answer store: on/);
-
-    const inputExportPath = join(cwd, "from-input.md");
-    const inputHost = host(cwd, ["Export curated decisions"], [inputExportPath]);
-    await command.handler("", inputHost.ctx);
-    assert.equal(existsSync(inputExportPath), true);
-    assert.match(await readFile(inputExportPath, "utf8"), /# Curated decisions/);
   });
 });
 
-test("questions command handles the user scope", async () => {
+test("browser search filters live, help overlays, and Escape unwinds levels", async () => {
+  const dataRoot = await tempDir("pi-questions-command-data-");
+  await withDataRoot(dataRoot, async () => {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const { commands } = await loadExtension();
+    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
+    await record(cwd, "q2", "Second?", "2026-12-29T00:00:02.000Z");
+    await record(cwd, "q3", "Dark theme?", "2026-12-29T00:00:03.000Z");
+
+    const browser = await startBrowser(cwd, commands, "raw");
+    await browser.keys("/", "d", "a", "r", "k");
+    let view = browser.render();
+    assert.match(view, /Search: dark/);
+    assert.match(view, /Dark theme\?/);
+    assert.doesNotMatch(view, /Second\? →/);
+
+    // Escape clears search and filter; the full list returns.
+    await browser.keys("escape");
+    view = browser.render();
+    assert.match(view, /Second\? →/);
+    assert.doesNotMatch(view, /Search:/);
+
+    // ? shows help and returns to the list.
+    await browser.keys("?");
+    assert.match(browser.render(), /Tab switches between Raw and Curated/);
+    await browser.keys("escape");
+    assert.match(browser.render(), /Questions — Raw/);
+
+    // Tab to the empty curated tab, then Escape closes with no notes.
+    await browser.keys("tab");
+    assert.match(browser.render(), /No current curated project decisions yet/);
+    await browser.keys("escape");
+    await browser.done;
+    assert.equal(browser.notes.length, 0);
+  });
+});
+
+test("browser handles the user scope", async () => {
   const dataRoot = await tempDir("pi-questions-command-data-");
   await withDataRoot(dataRoot, async () => {
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
@@ -218,47 +298,134 @@ test("questions command handles the user scope", async () => {
     assert.equal((await readRawRecords(root, projectPath, "project")).records.length, 0);
     assert.equal((await readRawRecords(root, projectPath, "user")).records.length, 1);
     const { commands } = await loadExtension();
-    const command = commands.get("questions");
+
     const statusHost = host(cwd);
-    await command.handler("user status", statusHost.ctx);
+    await commands.get("questions").handler("user status", statusHost.ctx);
     assert.match(statusHost.notes.at(-1).message, /Scope: user/);
     assert.match(statusHost.notes.at(-1).message, /User raw records: 1/);
 
-    const userHost = host(cwd);
-    userHost.ctx.ui.select = async (_title, options) => {
-      if (options.includes("Promote to curated decisions")) return "Promote to curated decisions";
-      return options.find((option) => option.includes("Global preference?"));
-    };
-    await command.handler("user raw", userHost.ctx);
-    assert.match(userHost.notes.at(-1).message, /Promoted q_user as curated decision d_/);
+    const browser = await startBrowser(cwd, commands, "user raw");
+    assert.match(browser.render(), /Questions — Raw · user/);
+    assert.match(browser.render(), /Global preference\?/);
+    await browser.keys("p", "enter");
     assert.equal((await readCuratedRecords(root, projectPath, "user")).records.length, 1);
-    assert.equal((await readRawRecords(root, projectPath, "project")).records.length, 0);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
+    await browser.keys("escape");
+    await browser.done;
+    assert.match(browser.notes.at(-1).message, /Promoted q_user as curated decision d_/);
   });
 });
 
-test("questions command shows an empty export notice and cancelled picker does nothing", async () => {
+test("browser preview actions, correct escape, and search enter keep the filter", async () => {
+  const dataRoot = await tempDir("pi-questions-command-data-");
+  await withDataRoot(dataRoot, async () => {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const projectPath = await realpath(cwd);
+    const root = answerStoreRoot();
+    const { commands } = await loadExtension();
+    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
+    await record(cwd, "q2", "Second?", "2026-12-29T00:00:02.000Z");
+
+    const browser = await startBrowser(cwd, commands, "raw");
+    // Double Enter on the confirm cannot promote twice: leaving confirm mode
+    // turns the second Enter into opening the preview.
+    await browser.keys("p", "enter", "enter");
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
+    assert.match(browser.render(), /Preview — raw/);
+    // Help opens from the preview and returns to it.
+    await browser.keys("?");
+    assert.match(browser.render(), /Tab switches between Raw and Curated/);
+    await browser.keys("escape");
+    assert.match(browser.render(), /Preview — raw/);
+    // Cancelling a promote opened from the preview returns to the preview.
+    await browser.keys("p", "escape");
+    assert.match(browser.render(), /Preview — raw/);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
+    // Tab leaves the preview for the curated tab; p there only explains itself.
+    await browser.keys("tab");
+    assert.match(browser.render(), /Questions — Curated/);
+    await browser.keys("right", "p");
+    assert.match(browser.render(), /Promote applies to raw records/);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
+    await browser.keys("escape", "escape");
+    await browser.done;
+    assert.equal(browser.notes.length, 1);
+    assert.match(browser.notes[0].message, /Promoted q2 as curated decision d_/);
+
+    const second = await startBrowser(cwd, commands, "raw");
+    // Escape leaves correction targeting without writing.
+    await second.keys("c", "escape");
+    assert.match(second.render(), /Questions — Raw/);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
+    // Enter in search keeps the filter and returns keys to the list.
+    await second.keys("/", "f", "i", "r", "s", "t", "enter");
+    let view = second.render();
+    assert.match(view, /Search: first/);
+    assert.match(view, /> .*First\?/);
+    assert.doesNotMatch(view, /Second\? →/);
+    await second.keys("down");
+    assert.match(second.render(), /> .*First\?/);
+    await second.keys("escape");
+    assert.match(second.render(), /Second\? →/);
+    await second.keys("escape");
+    await second.done;
+    assert.equal(second.notes.length, 0);
+  });
+});
+
+test("browser lists answered records only while the store keeps every result", async () => {
+  const dataRoot = await tempDir("pi-questions-command-data-");
+  await withDataRoot(dataRoot, async () => {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const root = answerStoreRoot();
+    const projectPath = await realpath(cwd);
+    const { commands } = await loadExtension();
+    await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
+    for (const [id, status, question, timestamp] of [
+      ["q2", "cancelled", "Cancelled question?", "2026-12-29T00:00:02.000Z"],
+      ["q3", "unavailable", "Unavailable question?", "2026-12-29T00:00:03.000Z"],
+    ]) {
+      await recordQuestionResult({
+        root, projectPath, scope: "project", id, timestamp,
+        details: { status, question, mode: "text", answers: [], message: `${status} result` },
+      });
+    }
+    assert.equal((await readRawRecords(root, projectPath, "project")).records.length, 3);
+
+    const browser = await startBrowser(cwd, commands, "raw");
+    const view = browser.render();
+    assert.match(view, /1 raw · 0 curated/);
+    assert.match(view, /First\?/);
+    assert.doesNotMatch(view, /Cancelled question\?|Unavailable question\?|cancelled|unavailable/);
+    await browser.keys("escape");
+    await browser.done;
+    assert.equal(browser.notes.length, 0);
+  });
+});
+
+test("browser refuses non-interactive sessions, and direct export with no decisions still reports", async () => {
   const dataRoot = await tempDir("pi-questions-command-data-");
   await withDataRoot(dataRoot, async () => {
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
     const { commands } = await loadExtension();
     const command = commands.get("questions");
+
     const exportHost = host(cwd);
     await command.handler("export", exportHost.ctx);
     assert.match(exportHost.notes.at(-1).message, /No current curated project decisions to export/);
 
-    await record(cwd, "q1", "Question?", "2026-12-29T00:00:01.000Z");
-    const cancelHost = host(cwd, [null]);
-    await command.handler("raw", cancelHost.ctx);
-    assert.equal(cancelHost.notes.length, 0);
+    const rpcHost = host(cwd);
+    rpcHost.ctx.mode = "rpc";
+    rpcHost.ctx.hasUI = false;
+    await command.handler("raw", rpcHost.ctx);
+    assert.match(rpcHost.notes.at(-1).message, /requires interactive mode UI/);
 
-    const noActionHost = host(cwd);
-    let call = 0;
-    noActionHost.ctx.ui.select = async (_title, options) => {
-      call++;
-      if (call === 1) return options.find((option) => option.includes("Question?"));
-      return null;
-    };
-    await command.handler("raw", noActionHost.ctx);
-    assert.equal(noActionHost.notes.length, 0);
+    // Escape on a one-record list closes without notes or writes.
+    await record(cwd, "q1", "Question?", "2026-12-29T00:00:01.000Z");
+    const browser = await startBrowser(cwd, commands, "raw");
+    await browser.keys("escape");
+    await browser.done;
+    assert.equal(browser.notes.length, 0);
+    assert.equal(existsSync(join(cwd, "decisions.md")), false);
   });
 });

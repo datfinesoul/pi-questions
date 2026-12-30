@@ -30,8 +30,8 @@ test('startup offer respects injected selection keybindings and bounds navigatio
 
 test('PR template requires fresh startup and all three question previews', async () => {
   const template = await readFile(new URL('../.github/PULL_REQUEST_TEMPLATE.md', import.meta.url), 'utf8');
-  assert.match(template, /Keep all four samples/);
-  for (const label of ['STARTUP-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT']) {
+  assert.match(template, /Keep all five samples/);
+  for (const label of ['STARTUP-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT', 'BROWSER']) {
     assert.ok(template.includes(`latest ${label} sample`));
   }
 });

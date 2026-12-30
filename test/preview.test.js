@@ -14,7 +14,7 @@ test('development preview renders all modes at default and narrow widths', realP
   for (const width of [88, 40, 20]) {
     const result = run('--width', String(width));
     assert.equal(result.status, 0, result.stderr);
-    for (const label of ['STARTUP-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT']) assert.ok(result.stdout.includes(label));
+    for (const label of ['STARTUP-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT', 'BROWSER']) assert.ok(result.stdout.includes(label));
     for (const marker of ['○', '●', '□', '■']) assert.ok(result.stdout.includes(marker));
     assert.ok(result.stdout.split('\n').every(line => Array.from(line).length <= width));
     assert.equal(result.stdout, run('--width', String(width)).stdout);
@@ -27,7 +27,12 @@ test('every preview includes context and choice previews include option descript
   assert.equal(result.status, 0, result.stderr);
   const text = result.stdout.split('TEXT\n')[1].split('SINGLE-SELECT\n')[0];
   const single = result.stdout.split('SINGLE-SELECT\n')[1].split('MULTI-SELECT\n')[0];
-  const multi = result.stdout.split('MULTI-SELECT\n')[1];
+  const multi = result.stdout.split('MULTI-SELECT\n')[1].split('BROWSER\n')[0];
+  const browser = result.stdout.split('BROWSER\n')[1];
+  assert.match(browser, /Preview — raw/);
+  assert.match(browser, /Which editor theme should the sample use\?/);
+  assert.match(browser, /✓ 1\. Dark/);
+  assert.match(browser, /✓ Feedback: High contrast at night/);
   assert.match(text, /Name a temporary environment for reviewing a feature/);
   assert.match(text, /🏠\[F1\] Enter submit/);
   assert.match(text, /Your answer\n─{88}\nPreview environment\n─{88}\n🏠\[F1\] Enter submit/);
