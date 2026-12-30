@@ -8,7 +8,7 @@ if (args.length !== 0 && (args.length !== 2 || args[0] !== '--width' || !Number.
 } else {
   try {
     const host = await loadPreviewHost();
-    const output = [`STARTUP-OFFER\n${host.startup(width).join('\n')}\n`];
+    const output = [`STARTUP-OFFER\n${host.startup(width).join('\n')}\n`, `STORE-OFFER\n${host.storeOffer(width).join('\n')}\n`];
     const options = [
       { label: 'Development', description: 'A workspace for early changes and experiments.' },
       { label: 'Staging', description: 'A production-like environment for checks before release.' },

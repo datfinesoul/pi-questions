@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { CONTEXT_FRAME_GUIDELINE, RULE_END, RULE_START, buildRuleBlock, parseConfig, upsertRuleBlock } from "../src/decision-rule.ts";
 import { loadExtension, loadRuntime } from "./helpers/extension.js";
-const { OFFER_TITLE, OFFER_PARAGRAPHS, OFFER_CHOICES, OFFER_HINT } = await loadRuntime('../src/startup-offer.ts');
+const { OFFER_TITLE, OFFER_PARAGRAPHS, OFFER_CHOICES, OFFER_HINT, STORE_OFFER_TITLE, STORE_OFFER_PARAGRAPHS, STORE_OFFER_CHOICES } = await loadRuntime('../src/startup-offer.ts');
 
 async function project(seed = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "pi-questions-"));
@@ -41,10 +41,15 @@ function host(cwd, overrides = {}) {
     ...overrides,
   };
   ctx.ui.custom = async (factory) => {
-    const choice = await ctx.ui.select([OFFER_TITLE, ...OFFER_PARAGRAPHS, OFFER_HINT].join('\n'), OFFER_CHOICES);
     let answer;
     const component = factory({ requestRender() {} }, { fg: (_color, text) => text, bold: text => text }, {}, value => { answer = value; });
-    const index = OFFER_CHOICES.indexOf(choice);
+    const title = component.render(80)[0].trim();
+    const store = title.includes('answer store');
+    const [offerTitle, paragraphs, choices] = store
+      ? [STORE_OFFER_TITLE, STORE_OFFER_PARAGRAPHS, STORE_OFFER_CHOICES]
+      : [OFFER_TITLE, OFFER_PARAGRAPHS, OFFER_CHOICES];
+    const choice = await ctx.ui.select([offerTitle, ...paragraphs, OFFER_HINT].join('\n'), choices);
+    const index = choices.indexOf(choice);
     if (index < 0) component.handleInput('escape');
     else {
       for (let i = 0; i < index; i++) component.handleInput('down');
@@ -123,14 +128,17 @@ test("an accepted offer writes the block and records the decision", async () => 
   const ctx = host(cwd);
   await start(ctx);
 
-  assert.equal(ctx.prompts.length, 1);
+  assert.equal(ctx.prompts.length, 2);
   assert.equal(ctx.prompts[0].title, OFFER_TITLE);
   assert.deepEqual(ctx.prompts[0].options, ['Yes', 'Yes, with one retry', 'No']);
   assert.equal(ctx.prompts[0].details, [...OFFER_PARAGRAPHS, OFFER_HINT].join('\n'));
+  // The answer-store offer follows because its field is also unset.
+  assert.equal(ctx.prompts[1].title, STORE_OFFER_TITLE);
+  assert.deepEqual(ctx.prompts[1].options, ['Yes', 'No']);
   assert.equal((await readFile(join(cwd, "AGENTS.md"), "utf8")).startsWith("# Project\n\n"), true);
   assert.match(await readFile(join(cwd, "AGENTS.md"), "utf8"), /ask_user_question/);
-  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on" });
-  assert.deepEqual(ctx.notes.map((note) => note.level), ["info"]);
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on", answerStore: "on" });
+  assert.deepEqual(ctx.notes.map((note) => note.level), ["info", "info"]);
   assert.match(ctx.notes[0].message, /Run \/reload/);
   // The footer keeps the hint after Pi overwrites the chat status line on reload.
   assert.deepEqual(ctx.statuses.at(-1), { key: "pi-questions", text: "Run /reload to load the decision rule" });
@@ -154,7 +162,7 @@ test("a declined offer is remembered and touches no rule file", async () => {
   const ctx = host(cwd, { ui: { notify: () => {}, select: async () => "No" } });
   await start(ctx);
 
-  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "off" });
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "off", answerStore: "off" });
   assert.equal(existsSync(join(cwd, "AGENTS.md")), false);
   assert.deepEqual(ctx.notes, []);
 
@@ -168,10 +176,10 @@ test("an existing block does not skip the offer and is not duplicated", async ()
   const ctx = host(cwd);
   await start(ctx);
 
-  assert.equal(ctx.prompts.length, 1);
+  assert.equal(ctx.prompts.length, 2);
   assert.equal(await readFile(join(cwd, "AGENTS.md"), "utf8"), original);
-  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on" });
-  assert.deepEqual(ctx.notes.map((note) => note.level), ["info"]);
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on", answerStore: "on" });
+  assert.deepEqual(ctx.notes.map((note) => note.level), ["info", "info"]);
   assert.match(ctx.notes[0].message, /already in .*AGENTS\.md\. No reload is needed/);
   // Nothing was written, so nothing needs a reload.
   assert.deepEqual(ctx.statuses, [{ key: "pi-questions", text: undefined }]);
@@ -186,8 +194,9 @@ test("dismissing the offer records nothing and asks again next session", async (
 
   const again = host(cwd);
   await start(again);
-  assert.equal(again.prompts.length, 1);
-  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on" });
+  // Escape deferred both offers, so next session shows both again.
+  assert.equal(again.prompts.length, 2);
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on", answerStore: "on" });
 });
 
 test("declining leaves an existing block in place", async () => {
@@ -196,7 +205,7 @@ test("declining leaves an existing block in place", async () => {
   await start(host(cwd, { ui: { notify: () => {}, setStatus: () => {}, select: async () => "No" } }));
 
   assert.equal(await readFile(join(cwd, "AGENTS.md"), "utf8"), original);
-  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "off" });
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "off", answerStore: "off" });
 });
 
 test("a recorded decision refreshes the previous rule and preserves surrounding instructions", async () => {
@@ -214,7 +223,7 @@ test("a recorded decision refreshes the previous rule and preserves surrounding 
   const before = "# Project\n\nKeep these instructions.\n\n";
   const after = "\n\n## After\nKeep these too.\n";
   const cwd = await project({
-    ".pi/questions.json": '{"decisionRule":"on"}',
+    ".pi/questions.json": '{"decisionRule":"on","answerStore":"off"}',
     "AGENTS.md": `${before}${previousRule}${after}`,
   });
   const ctx = host(cwd);
@@ -227,7 +236,7 @@ test("a recorded decision refreshes the previous rule and preserves surrounding 
 });
 
 test("a recorded decision restores a deleted block", async () => {
-  const cwd = await project({ ".pi/questions.json": '{"decisionRule":"on"}', "AGENTS.md": "# Project\n" });
+  const cwd = await project({ ".pi/questions.json": '{"decisionRule":"on","answerStore":"off"}', "AGENTS.md": "# Project\n" });
   const ctx = host(cwd);
   await start(ctx);
   assert.equal((await readFile(join(cwd, "AGENTS.md"), "utf8")).includes(RULE_START), true);
@@ -258,8 +267,8 @@ test("an invalid configuration is reported before the offer", async () => {
 
   assert.match(ctx.notes[0].message, /decisionRule must be "on", "recover", or "off"/);
   assert.equal(ctx.notes[0].level, "warning");
-  assert.equal(ctx.prompts.length, 1);
-  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on" });
+  assert.equal(ctx.prompts.length, 2);
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on", answerStore: "on" });
 });
 
 test("a damaged marker pair reports a warning and records nothing", async () => {
@@ -276,14 +285,32 @@ test("a damaged marker pair reports a warning and records nothing", async () => 
 
 test('the retry choice is recorded and maintained without another offer', async () => {
   const cwd = await project({ '.pi/questions.json': '{"other":1}' });
-  const ctx = host(cwd, { ui: { notify: () => {}, select: async () => 'Yes, with one retry' } });
+  const ctx = host(cwd, { ui: { notify: () => {}, select: async (_title, options) => options.includes('Yes, with one retry') ? 'Yes, with one retry' : 'No' } });
   await start(ctx);
-  assert.deepEqual(await readConfigFile(cwd), { other: 1, decisionRule: 'recover' });
+  assert.deepEqual(await readConfigFile(cwd), { other: 1, decisionRule: 'recover', answerStore: 'off' });
   assert.equal(await readFile(join(cwd, 'AGENTS.md'), 'utf8'), `${buildRuleBlock()}\n`);
   const again = host(cwd);
   await start(again);
   assert.equal(again.prompts.length, 0);
   assert.equal((await readConfigFile(cwd)).decisionRule, 'recover');
+});
+
+test('only unset fields are offered', async () => {
+  // Decision already set: only the answer-store offer appears.
+  const storeOnly = await project({ '.pi/questions.json': '{"decisionRule":"off"}' });
+  const storeCtx = host(storeOnly);
+  await start(storeCtx);
+  assert.equal(storeCtx.prompts.length, 1);
+  assert.equal(storeCtx.prompts[0].title, STORE_OFFER_TITLE);
+  assert.deepEqual(await readConfigFile(storeOnly), { decisionRule: 'off', answerStore: 'on' });
+
+  // Answer store already set: only the decision offer appears.
+  const decisionOnly = await project({ '.pi/questions.json': '{"answerStore":"on"}' });
+  const decisionCtx = host(decisionOnly);
+  await start(decisionCtx);
+  assert.equal(decisionCtx.prompts.length, 1);
+  assert.equal(decisionCtx.prompts[0].title, OFFER_TITLE);
+  assert.deepEqual(await readConfigFile(decisionOnly), { answerStore: 'on', decisionRule: 'on' });
 });
 
 test('RPC startup does not open a terminal offer or record a decision', async () => {

@@ -95,11 +95,11 @@ The extension creates the file and keeps unknown keys. A missing file means the 
 | `decisionRule` | `"on"`, `"recover"`, or `"off"` | `"on"` maintains the rule in `AGENTS.md`. `"recover"` also permits one corrective response for an announced question without a tool call. `"off"` stops rule maintenance, retries, and later offers. |
 | `answerStore` | `"off"` or `"on"` | `"on"` records question results and enables `question_history`. Missing or invalid values keep the store off. |
 
-Any other value is invalid. The extension reports it with a warning, then offers the rule again. An invalid `answerStore` value leaves the store off.
+Any other value is invalid. The extension reports it with a warning, then offers that field again. An invalid `answerStore` value leaves the store off.
 
 ### Accept or decline the rule
 
-The first eligible interactive session asks: **Set up decision questions for this project?** The offer arrives before a model turn, so the model does not ask it.
+The first eligible interactive session asks about each field that the config does not set. It asks **Set up decision questions for this project?** for `decisionRule`. It asks **Turn on the answer store for this project?** for `answerStore`. A set field never appears again. Escape on the decision offer ends offers for that session and records nothing. The offers arrive before a model turn, so the model does not ask them.
 
 > Adds decision-question guidance to `AGENTS.md`.
 >
@@ -132,7 +132,7 @@ Delete the file to make the extension offer the rule again.
 
 ### Answer store
 
-The answer store is off by default. Set `answerStore` to `"on"` in `.pi/questions.json` and run `/reload` to enable it.
+The answer store is off by default. The startup offer can turn it on when `answerStore` is not set. You can also set `answerStore` to `"on"` in `.pi/questions.json` and run `/reload` to enable it. Accepting the startup offer takes effect in that session.
 
 ```json
 {
@@ -238,7 +238,7 @@ npm run pack:check
 
 Use `pnpm test` and `pnpm run pack:check` with pnpm. The deterministic tests use dependency-free host doubles and Node.js type stripping. Set `PI_CODING_AGENT_ENTRY` to an installed Pi `dist/index.js` to enable tests with real host modules. Without that variable, installed-Pi tests and real-component preview tests report skips. Lightweight unit tests remain dependency-free.
 
-`npm run preview` requires `PI_CODING_AGENT_ENTRY` and renders all five samples with the installed Pi UI components. Each invocation loads current working-tree code, so preview generation needs no `/reload`. Missing Pi setup stops generation. For live terminal checks, run `/reload` after the final extension edits. See [Preview dialogs](CONTRIBUTING.md#preview-dialogs) for commands and PR requirements.
+`npm run preview` requires `PI_CODING_AGENT_ENTRY` and renders all six samples with the installed Pi UI components. Each invocation loads current working-tree code, so preview generation needs no `/reload`. Missing Pi setup stops generation. For live terminal checks, run `/reload` after the final extension edits. See [Preview dialogs](CONTRIBUTING.md#preview-dialogs) for commands and PR requirements.
 
 Manual checks remain necessary. Run `/reload`, then test the startup offer, text, both choice modes, custom text, one option with custom text, cancellation, terminal resizing, and focus with your terminal and theme. Check all three startup choices and Escape in a disposable project. Test the optional retry with an unmatched question announcement and verify that a second omission produces a warning, not another retry. Check regular and fullscreen modes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

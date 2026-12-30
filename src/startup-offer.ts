@@ -8,8 +8,23 @@ export const OFFER_PARAGRAPHS = [
 export const OFFER_CHOICES = ["Yes", "Yes, with one retry", "No"];
 export const OFFER_HINT = "Enter selects an option. Escape leaves the decision open and offers again next session.";
 
-// One factory serves the live startup dialog and development previews.
-export function createStartupOffer(tui: any, theme: any, keybindings: any, done: (choice: string | undefined) => void) {
+export const STORE_OFFER_TITLE = "Turn on the answer store for this project?";
+export const STORE_OFFER_PARAGRAPHS = [
+  "Records each question and answer in append-only logs under your user data directory. Project and user scopes stay separate.",
+  "Adds the `/questions` browser and the read-only `question_history` tool. The store is not a security boundary. Do not enter secrets.",
+];
+export const STORE_OFFER_CHOICES = ["Yes", "No"];
+export const STORE_OFFER_HINT = OFFER_HINT;
+
+interface ChoiceOffer {
+  title: string;
+  paragraphs: string[];
+  choices: string[];
+  hint: string;
+}
+
+// One factory serves the live startup dialogs and development previews.
+function createChoiceOffer(tui: any, theme: any, keybindings: any, done: (choice: string | undefined) => void, offer: ChoiceOffer) {
   let index = 0;
   const matches = (data: string, action: string, fallback: string) =>
     typeof keybindings.matches === "function" ? keybindings.matches(data, action) : matchesKey(data, fallback);
@@ -22,29 +37,51 @@ export function createStartupOffer(tui: any, theme: any, keybindings: any, done:
           lines.push(truncateToWidth(theme.fg(color, line), width));
         }
       };
-      add(theme.bold(OFFER_TITLE), "accent");
-      for (const paragraph of OFFER_PARAGRAPHS) {
+      add(theme.bold(offer.title), "accent");
+      for (const paragraph of offer.paragraphs) {
         lines.push("");
         add(paragraph, "text");
       }
       lines.push("");
-      OFFER_CHOICES.forEach((choice, row) => add(`${row === index ? "❯" : " "} ${choice}`, row === index ? "accent" : "text"));
+      offer.choices.forEach((choice, row) => add(`${row === index ? "❯" : " "} ${choice}`, row === index ? "accent" : "text"));
       lines.push("");
-      add(OFFER_HINT, "dim");
+      add(offer.hint, "dim");
       return lines;
     },
     handleInput(data: string) {
       if (isKeyRelease(data)) return;
-      if (matches(data, "tui.select.confirm", Key.enter)) done(OFFER_CHOICES[index]);
+      if (matches(data, "tui.select.confirm", Key.enter)) done(offer.choices[index]);
       else if (matches(data, "tui.select.cancel", Key.escape)) done(undefined);
       else if (matches(data, "tui.select.up", Key.up)) index = Math.max(0, index - 1);
-      else if (matches(data, "tui.select.down", Key.down)) index = Math.min(OFFER_CHOICES.length - 1, index + 1);
+      else if (matches(data, "tui.select.down", Key.down)) index = Math.min(offer.choices.length - 1, index + 1);
       else return;
       tui.requestRender();
     },
   };
 }
 
+export function createStartupOffer(tui: any, theme: any, keybindings: any, done: (choice: string | undefined) => void) {
+  return createChoiceOffer(tui, theme, keybindings, done, {
+    title: OFFER_TITLE,
+    paragraphs: OFFER_PARAGRAPHS,
+    choices: OFFER_CHOICES,
+    hint: OFFER_HINT,
+  });
+}
+
+export function createAnswerStoreOffer(tui: any, theme: any, keybindings: any, done: (choice: string | undefined) => void) {
+  return createChoiceOffer(tui, theme, keybindings, done, {
+    title: STORE_OFFER_TITLE,
+    paragraphs: STORE_OFFER_PARAGRAPHS,
+    choices: STORE_OFFER_CHOICES,
+    hint: STORE_OFFER_HINT,
+  });
+}
+
 export function offerDecisionRule(ctx: any): Promise<string | undefined> {
   return ctx.ui.custom(createStartupOffer, { blocked: { kind: "question", message: OFFER_TITLE } });
+}
+
+export function offerAnswerStore(ctx: any): Promise<string | undefined> {
+  return ctx.ui.custom(createAnswerStoreOffer, { blocked: { kind: "question", message: STORE_OFFER_TITLE } });
 }

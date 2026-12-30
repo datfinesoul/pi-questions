@@ -9,7 +9,7 @@ import { CONTEXT_FRAME_GUIDELINE, CONFIRMATION_GUIDELINES, installRuleBlock, rea
 import { normalizeScope, recordQuestionResult, resolveStoreState } from "../../src/answer-store.ts";
 import { registerQuestionHistory, syncQuestionHistoryTool } from "./history.ts";
 import { runQuestionsCommand } from "./command.ts";
-import { offerDecisionRule } from "../../src/startup-offer.ts";
+import { offerDecisionRule, offerAnswerStore } from "../../src/startup-offer.ts";
 import { registerQuestionRecovery, extractFramedContext } from "../../src/question-recovery.ts";
 import type { DecisionRule } from "../../src/decision-rule.ts";
 const STATUS_KEY = "pi-questions";
@@ -22,27 +22,31 @@ function reportInvalidBlock(ctx: ExtensionContext, path: string) {
 	);
 }
 
-async function applyDecisionRule(ctx: ExtensionContext, announceUnchanged: boolean, decision: DecisionRule) {
+async function applyDecisionRule(ctx: ExtensionContext, announceUnchanged: boolean, decision: DecisionRule): Promise<boolean> {
 	const result = await installRuleBlock(ctx.cwd);
 	if (result.action === "invalid") {
 		reportInvalidBlock(ctx, result.path);
-		return;
+		return false;
 	}
 	await writeConfig(ctx.cwd, { decisionRule: decision });
 	if (result.action === "unchanged") {
 		if (announceUnchanged) {
 			ctx.ui.notify(`The decision rule is already in ${result.path}. No reload is needed.`, "info");
 		}
-		return;
+		return true;
 	}
 	const verb = result.action === "replaced" ? "updated in" : "added to";
 	ctx.ui.notify(`Decision rule ${verb} ${result.path}. Run /reload to load it.`, "info");
 	// Pi replaces the last chat status line with its own reload message, so keep
 	// the hint in the footer until the next session start clears it.
 	ctx.ui.setStatus?.(STATUS_KEY, RELOAD_STATUS);
+	return true;
 }
 
-// Offer the rule once per project, then keep the extension-owned block current.
+// Offer each unset decision once per project, then keep the owned block
+// current. Fields already set in the config file are never offered again.
+// Escape on an offer, or damaged rule markers, defers later offers that
+// session but records nothing for the escaped field.
 async function reconcileDecisionRule(ctx: ExtensionContext) {
 	if (!ctx.hasUI || ctx.mode !== "tui") return;
 	if (typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted() === false) return;
@@ -56,25 +60,36 @@ async function reconcileDecisionRule(ctx: ExtensionContext) {
 	}
 
 	const state = config.settings.decisionRule;
-	if (state === "off") return;
+	let deferStoreOffer = false;
 
 	if (state === "on" || state === "recover") {
 		await applyDecisionRule(ctx, false, state);
-		return;
+	} else if (state !== "off") {
+
+		// The configuration file is the only record of the decision. A rule block that
+		// is already in the file means an accept writes nothing, not that the offer is
+		// skipped.
+		// The choice dialog distinguishes Escape from No. Only an explicit answer
+		// is saved.
+		const choice = await withUILock(() => offerDecisionRule(ctx));
+		if (choice !== "Yes" && choice !== "Yes, with one retry" && choice !== "No") {
+			deferStoreOffer = true;
+		} else if (choice === "No") {
+			await writeConfig(ctx.cwd, { decisionRule: "off" });
+		} else if (!await applyDecisionRule(ctx, true, choice === "Yes, with one retry" ? "recover" : "on")) {
+			deferStoreOffer = true;
+		}
 	}
 
-	// The configuration file is the only record of the decision. A rule block that
-	// is already in the file means an accept writes nothing, not that the offer is
-	// skipped.
-	// The choice dialog distinguishes Escape from No. Only an explicit answer
-	// is saved.
-	const choice = await withUILock(() => offerDecisionRule(ctx));
-	if (choice !== "Yes" && choice !== "Yes, with one retry" && choice !== "No") return;
-	if (choice === "No") {
-		await writeConfig(ctx.cwd, { decisionRule: "off" });
-		return;
+	if (!deferStoreOffer && config.settings.answerStore === undefined) {
+		const storeChoice = await withUILock(() => offerAnswerStore(ctx));
+		if (storeChoice === "Yes") {
+			await writeConfig(ctx.cwd, { answerStore: "on" });
+			ctx.ui.notify("Answer store is on for this project. The /questions browser and question_history tool are available now.", "info");
+		} else if (storeChoice === "No") {
+			await writeConfig(ctx.cwd, { answerStore: "off" });
+		}
 	}
-	await applyDecisionRule(ctx, true, choice === "Yes, with one retry" ? "recover" : "on");
 }
 
 const OptionSchema = Type.Object({
@@ -300,15 +315,17 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		try {
-			await syncQuestionHistoryTool(pi, ctx);
-		} catch (error) {
-			ctx.ui.notify(`pi-questions: answer-store setup failed: ${(error as Error).message}`, "error");
-		}
+		// Offers run first so accepting the answer store during startup
+		// activates question_history in this same session.
 		try {
 			await reconcileDecisionRule(ctx);
 		} catch (error) {
 			ctx.ui.notify(`pi-questions: decision-rule setup failed: ${(error as Error).message}`, "error");
+		}
+		try {
+			await syncQuestionHistoryTool(pi, ctx);
+		} catch (error) {
+			ctx.ui.notify(`pi-questions: answer-store setup failed: ${(error as Error).message}`, "error");
 		}
 	});
 }

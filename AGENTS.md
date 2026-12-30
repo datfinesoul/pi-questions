@@ -6,8 +6,8 @@ These instructions apply to this repository. Run commands from the repository ro
 
 After changing dialog layout, labels, selectors, or other visible output:
 
-1. Set `PI_CODING_AGENT_ENTRY` to the absolute path of installed Pi `dist/index.js`. Run `npm run preview` to render startup-offer, text, single-select, multi-select, and questions-browser samples from the current UI code.
-2. Show all five samples in your response as fenced text blocks. Do not replace generated output with handwritten layouts.
+1. Set `PI_CODING_AGENT_ENTRY` to the absolute path of installed Pi `dist/index.js`. Run `npm run preview` to render startup-offer, answer-store-offer, text, single-select, multi-select, and questions-browser samples from the current UI code.
+2. Show all six samples in your response as fenced text blocks. Do not replace generated output with handwritten layouts.
 3. Run `npm run preview -- --width 40` to check a narrow layout. Report wrapping or truncation problems.
 4. Run `npm test` and `npm run pack:check`.
 5. Report any interactive terminal checks that remain unrun.

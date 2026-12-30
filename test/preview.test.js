@@ -14,7 +14,7 @@ test('development preview renders all modes at default and narrow widths', realP
   for (const width of [88, 40, 20]) {
     const result = run('--width', String(width));
     assert.equal(result.status, 0, result.stderr);
-    for (const label of ['STARTUP-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT', 'BROWSER']) assert.ok(result.stdout.includes(label));
+    for (const label of ['STARTUP-OFFER', 'STORE-OFFER', 'TEXT', 'SINGLE-SELECT', 'MULTI-SELECT', 'BROWSER']) assert.ok(result.stdout.includes(label));
     for (const marker of ['○', '●', '□', '■']) assert.ok(result.stdout.includes(marker));
     assert.ok(result.stdout.split('\n').every(line => Array.from(line).length <= width));
     assert.equal(result.stdout, run('--width', String(width)).stdout);
@@ -25,6 +25,9 @@ test('development preview renders all modes at default and narrow widths', realP
 test('every preview includes context and choice previews include option descriptions', realPi, () => {
   const result = run();
   assert.equal(result.status, 0, result.stderr);
+  const storeOffer = result.stdout.split('STORE-OFFER\n')[1].split('TEXT\n')[0];
+  assert.match(storeOffer, /Turn on the answer store for this project\?/);
+  assert.match(storeOffer, /❯ Yes\n {2}No/);
   const text = result.stdout.split('TEXT\n')[1].split('SINGLE-SELECT\n')[0];
   const single = result.stdout.split('SINGLE-SELECT\n')[1].split('MULTI-SELECT\n')[0];
   const multi = result.stdout.split('MULTI-SELECT\n')[1].split('BROWSER\n')[0];

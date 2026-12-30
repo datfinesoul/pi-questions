@@ -22,7 +22,7 @@ export async function loadPreviewHost(entry = process.env.PI_CODING_AGENT_ENTRY)
     'typebox': require.resolve('typebox'),
   } });
   const { default: extension } = await jiti.import(fileURLToPath(new URL('../extensions/questions/index.ts', import.meta.url)));
-  const { createStartupOffer } = await jiti.import(fileURLToPath(new URL('../src/startup-offer.ts', import.meta.url)));
+  const { createStartupOffer, createAnswerStoreOffer } = await jiti.import(fileURLToPath(new URL('../src/startup-offer.ts', import.meta.url)));
   const store = await jiti.import(fileURLToPath(new URL('../src/answer-store.ts', import.meta.url)));
   let tool;
   const commands = new Map();
@@ -79,6 +79,9 @@ export async function loadPreviewHost(entry = process.env.PI_CODING_AGENT_ENTRY)
   return {
     startup(width) {
       return cleanLines(createStartupOffer({ requestRender() {} }, theme, keybindings, () => {}).render(width));
+    },
+    storeOffer(width) {
+      return cleanLines(createAnswerStoreOffer({ requestRender() {} }, theme, keybindings, () => {}).render(width));
     },
     async question(params, keys, width) {
       const controller = new AbortController();
