@@ -9,7 +9,7 @@ import {
   answersPath,
   canonicalProjectPath,
   createRawRecord,
-  currentCuratedRecords,
+  deleteRecord,
   exportCurated,
   normalizeScope,
   normalizeSource,
@@ -163,7 +163,7 @@ test("raw records cover unavailable outcomes and malformed lines are skipped", a
   assert.equal(parsed.invalid, 2);
 });
 
-test("curation appends pointers, resolves corrections, and exports current records", async () => {
+test("curation appends pointers and exports current records", async () => {
   const root = await tempDir("pi-questions-root-");
   const projectPath = "/canonical/project";
   await recordQuestionResult({
@@ -179,20 +179,20 @@ test("curation appends pointers, resolves corrections, and exports current recor
   const first = await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1", timestamp: "2026-12-29T00:00:03.000Z" });
   assert.equal(first.record.sourceRecordId, "q1");
   assert.equal(first.record.corrects, undefined);
-  const correction = await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", corrects: "d1", id: "d2", timestamp: "2026-12-29T00:00:04.000Z" });
-  assert.equal(correction.record.corrects, "d1");
+  const second = await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", id: "d2", timestamp: "2026-12-29T00:00:04.000Z" });
+  assert.equal(second.record.sourceRecordId, "q2");
+  assert.equal(second.record.corrects, undefined);
   await assert.rejects(() => promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "missing" }), /was not found/);
-  await assert.rejects(() => promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", corrects: "missing" }), /was not found/);
 
   const curated = await readCuratedRecords(root, projectPath, "project");
-  assert.deepEqual(currentCuratedRecords(curated.records).map((record) => record.id), ["d2"]);
+  assert.deepEqual(curated.records.map((record) => record.id), ["d1", "d2"]);
 
   const summary = await queryHistory({ root, projectPath, scope: "project", source: "curated", limit: 5 });
   assert.equal(summary.mode, "summary");
-  assert.equal(summary.entries.length, 1);
+  assert.equal(summary.entries.length, 2);
   assert.equal(summary.entries[0].curatedId, "d2");
   assert.equal(summary.entries[0].rawId, "q2");
-  assert.equal(summary.entries[0].corrects, "d1");
+  assert.equal(summary.entries[0].corrects, undefined);
   assert.equal(summary.entries[0].answerText, "1. B");
   assert.equal(summary.entries[0].details, undefined);
 
@@ -206,27 +206,65 @@ test("curation appends pointers, resolves corrections, and exports current recor
   assert.deepEqual(full.entries[0].options, [{ label: "B", value: "b" }]);
   const fullCurated = await queryHistory({ root, projectPath, scope: "project", recordId: "d2" });
   assert.equal(fullCurated.entries[0].curatedId, "d2");
-  assert.equal(fullCurated.entries[0].curated.corrects, "d1");
+  assert.equal(fullCurated.entries[0].curated.corrects, undefined);
 
   const markdown = await exportCurated({ root, projectPath, scope: "project", format: "markdown" });
   assert.match(markdown, /# Curated decisions/);
   assert.match(markdown, /## Second question\?/);
   assert.match(markdown, /Curated id: `d2`/);
   assert.match(markdown, /Source id: `q2`/);
-  assert.match(markdown, /Corrects: `d1`/);
   assert.match(markdown, /- 1\. B/);
-  assert.doesNotMatch(markdown, /First question\?/);
+  assert.match(markdown, /## First question\?/);
+  assert.doesNotMatch(markdown, /Corrects/);
 
   const json = JSON.parse(await exportCurated({ root, projectPath, scope: "project", format: "json" }));
-  assert.equal(json.length, 1);
-  assert.equal(json[0].curatedId, "d2");
-  assert.equal(json[0].sourceRecordId, "q2");
-  assert.equal(json[0].corrects, "d1");
-  assert.equal(json[0].record.id, "q2");
+  assert.equal(json.length, 2);
+  assert.equal(json[0].curatedId, "d1");
+  assert.equal(json[0].record.id, "q1");
+  assert.equal(json[1].curatedId, "d2");
+  assert.equal(json[1].sourceRecordId, "q2");
+  assert.equal(json[1].corrects, undefined);
+  assert.equal(json[1].record.id, "q2");
 
   const destination = join(root, "out", "decisions.md");
   await writeExport(destination, markdown);
   assert.equal(await readFile(destination, "utf8"), markdown);
+});
+
+test("delete appends tombstones that hide raw records, their curated decisions, and curated records", async () => {
+  const root = await tempDir("pi-questions-root-");
+  const projectPath = "/canonical/project";
+  for (const [id, question] of [["q1", "First question?"], ["q2", "Second question?"]]) {
+    await recordQuestionResult({
+      root, projectPath, scope: "project", id, timestamp: "2026-12-29T00:00:01.000Z",
+      details: { status: "answered", question, mode: "text", answers: [{ type: "text", label: "Yes", value: "Yes" }] },
+    });
+  }
+  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1" });
+  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", id: "d2" });
+
+  // Deleting a curated record hides only that decision; its raw record stays.
+  await deleteRecord({ root, projectPath, scope: "project", source: "curated", recordId: "d2" });
+  assert.deepEqual((await readCuratedRecords(root, projectPath, "project")).records.map((record) => record.id), ["d1"]);
+  assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id).sort(), ["q1", "q2"]);
+
+  // Deleting a raw record also hides curated decisions sourced from it.
+  const deleted = await deleteRecord({ root, projectPath, scope: "project", source: "raw", recordId: "q1" });
+  assert.deepEqual(deleted.deletedCuratedIds, ["d1"]);
+  assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id), ["q2"]);
+  assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
+  await assert.rejects(() => promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1" }), /was not found/);
+  await assert.rejects(() => deleteRecord({ root, projectPath, scope: "project", source: "raw", recordId: "q1" }), /was not found/);
+  const history = await queryHistory({ root, projectPath, scope: "project", source: "raw", limit: 5 });
+  assert.deepEqual(history.entries.map((entry) => entry.id), ["q2"]);
+
+  // Files keep the full history; only markers were appended.
+  const answersText = await readFile(answersPath(root, projectPath, "project"), "utf8");
+  assert.match(answersText, /"id":"q1"/);
+  assert.match(answersText, /"deletedRecordId":"q1"/);
+  const curatedText = await readFile(join(root, "projects", projectHash(projectPath), "curated.jsonl"), "utf8");
+  assert.match(curatedText, /"deletedRecordId":"d1"/);
+  assert.match(curatedText, /"deletedRecordId":"d2"/);
 });
 
 test("store state is disabled for untrusted projects and missing cwd", async () => {

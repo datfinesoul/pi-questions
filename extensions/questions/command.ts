@@ -1,8 +1,7 @@
 import { resolve } from "node:path";
 import { Key, matchesKey, isKeyRelease, decodeKittyPrintable, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import {
-  answerText,
-  currentCuratedRecords,
+  deleteRecord,
   exportCurated,
   matchesQuery,
   normalizeScope,
@@ -16,13 +15,13 @@ import {
   writeExport,
 } from "../../src/answer-store.ts";
 
-// One-screen browser for the answer store. List, preview, search, correction
-// targeting, and help are modes of a single custom component so navigation
+// One-screen browser for the answer store. List, preview, search, delete
+// confirmation, and help are modes of a single custom component so navigation
 // never leaves the store: actions are single keys, previews stay in place,
 // and promoting several records needs no reopening.
 
 type BrowserTab = "raw" | "curated";
-type BrowserMode = "list" | "preview" | "correct" | "confirm-promote" | "help";
+type BrowserMode = "list" | "preview" | "confirm-promote" | "confirm-delete" | "help";
 
 interface BrowserData {
   rawEntries: any[];
@@ -45,7 +44,7 @@ function shortText(text: unknown, max = 64): string {
 async function loadBrowserData(state: any, scope: string): Promise<BrowserData> {
   const raw = await readRawRecords(state.root, state.projectPath, scope);
   const curated = await readCuratedRecords(state.root, state.projectPath, scope);
-  const current = currentCuratedRecords(curated.records);
+  const current = curated.records;
   // The browser lists answered records only. Cancelled and unavailable
   // results stay in the store for question_history and /questions status.
   const answeredRaw = raw.records.filter((record: any) => record.status === "answered");
@@ -103,13 +102,6 @@ function previewLines(entry: any, width: number, theme: any): string[] {
       add(truncateToWidth(`  ${marker} ${wrapped}`, width));
     });
   }
-  lines.push("");
-  const curated = entry.curated;
-  add(theme.fg("dim", `  id: ${raw.id}`));
-  if (curated) {
-    add(theme.fg("dim", `  curated: ${curated.id}${curated.corrects ? ` · corrects: ${curated.corrects}` : ""}`));
-  }
-  add(theme.fg("dim", `  ${raw.timestamp} · ${raw.mode}${raw.scope ? ` · ${raw.scope}` : ""}`));
   return lines;
 }
 
@@ -118,10 +110,11 @@ const HELP_LINES = [
   "Tab switches between Raw and Curated.",
   "→ or Enter opens the preview. ← or Esc returns.",
   "p promotes the selected raw record to a curated decision.",
-  "c corrects a curated decision with the selected raw record.",
+  "d deletes the selected record with a store marker. Readers hide it.",
   "e exports curated decisions (curated tab and its preview).",
   "/ searches the question, details, options, and answers.",
   "Esc clears the search first, then closes the browser.",
+  "F1 switches between project and user answers.",
 ];
 
 function createBrowserComponent(options: {
@@ -132,9 +125,10 @@ function createBrowserComponent(options: {
   scope: string;
   initialTab: BrowserTab;
   initialData: BrowserData;
-  reload: () => Promise<BrowserData>;
+  reload: (scope: string) => Promise<BrowserData>;
 }) {
-  const { tui, theme, done, state, scope, reload } = options;
+  const { tui, theme, done, state, reload } = options;
+  let currentScope = options.scope;
   let data = options.initialData;
   let tab: BrowserTab = options.initialTab;
   let mode: BrowserMode = "list";
@@ -143,15 +137,14 @@ function createBrowserComponent(options: {
   let statusLine = "";
   let busy = false;
   const cursors: Record<BrowserTab, number> = { raw: 0, curated: 0 };
-  let correctCursor = 0;
   let listScroll = 0;
   let previewScroll = 0;
   let previewEntry: any;
-  let correctScroll = 0;
   let helpScroll = 0;
   let helpReturn: BrowserMode = "list";
   let confirmReturn: BrowserMode = "list";
   let pendingRaw: any;
+  let pendingDelete: { tab: BrowserTab; entry: any } | undefined;
   const notes: string[] = [];
 
   const entriesFor = (which: BrowserTab) => (which === "raw" ? data.rawEntries : data.curatedEntries);
@@ -200,12 +193,10 @@ function createBrowserComponent(options: {
     const pointer = focused ? theme.fg("accent", "> ") : "  ";
     const date = String(raw.timestamp ?? "").slice(0, 10);
     const marker = which === "curated" && entry.curated
-      ? theme.fg("dim", `[${shortId(entry.curated.id)}${entry.curated.corrects ? " ↩" : ""}] `)
+      ? theme.fg("dim", `[${shortId(entry.curated.id)}] `)
       : which === "raw" && data.promoted.has(raw.id) ? theme.fg("accent", "◆ ") : "";
-    const question = theme.fg(focused ? "text" : "muted", shortText(raw.question, 56));
-    const answer = answerText(raw);
-    const suffix = answer ? theme.fg("dim", ` → ${shortText(answer, 40)}`) : "";
-    return truncateToWidth(`${pointer}${date} ${marker}${question}${suffix}`, width);
+    const question = theme.fg(focused ? "text" : "muted", shortText(raw.question, 88));
+    return truncateToWidth(`${pointer}${date} ${marker}${question}`, width);
   }
 
   function renderList(width: number, which: BrowserTab, cursor: number, scroll: number): { out: string[]; scroll: number } {
@@ -213,16 +204,18 @@ function createBrowserComponent(options: {
     if (entries.length === 0) {
       const text = query
         ? ` No records match "${query}".`
-        : which === "raw" ? ` No ${scope} answers recorded yet.` : ` No current curated ${scope} decisions yet.`;
+        : which === "raw" ? ` No ${currentScope} answers recorded yet.` : ` No current curated ${currentScope} decisions yet.`;
       return { out: [theme.fg("dim", text)], scroll: 0 };
     }
     const rows = entries.map((entry: any, index: number) => listRow(entry, index === cursor, which, width));
     return viewport(rows, cursor, scroll, maxView());
   }
 
-  function footerFor(candidates: string[], width: number): string {
-    const footer = candidates.find((text) => visibleWidth(text) + 1 <= width) ?? "Esc close";
-    return truncateToWidth(theme.fg("dim", ` ${footer}`), width);
+  function footerFor(candidates: string[], width: number, prefix = ""): string {
+    const prefixWidth = visibleWidth(prefix);
+    const footer = candidates.find((text) => visibleWidth(text) + prefixWidth + 1 <= width) ?? "Esc close";
+    const hint = prefix ? theme.fg("dim", footer) : theme.fg("dim", ` ${footer}`);
+    return truncateToWidth(`${prefix}${hint}`, width);
   }
 
   function render(width: number): string[] {
@@ -231,12 +224,25 @@ function createBrowserComponent(options: {
     lines.push(rule());
 
     let title: string;
-    if (mode === "help") title = ` Questions — ${scope} · help`;
-    else if (mode === "correct") title = ` Correct a curated decision — ${scope}`;
+    if (mode === "help") title = ` Questions — ${currentScope} · help`;
+    else if (mode === "confirm-delete") title = " Delete record?";
     else if (mode === "confirm-promote") title = " Promote to curated?";
-    else if (mode === "preview" && previewEntry) title = ` Preview — ${tab} · ${shortId(tab === "curated" ? previewEntry.curated?.id : previewEntry.raw?.id)}`;
-    else title = ` Questions — ${tab === "raw" ? "Raw" : "Curated"} · ${scope} · ${data.rawCount} raw · ${data.curatedCount} curated${data.invalid ? ` · ${data.invalid} malformed skipped` : ""}${query ? ` · filter "${shortText(query, 24)}"` : ""}`;
-    lines.push(truncateToWidth(theme.fg("accent", theme.bold(title)), width));
+    else if (mode === "preview" && previewEntry) title = ` Preview — ${tab} · ${String(previewEntry.raw?.timestamp ?? "").slice(0, 16).replace("T", " ")}`;
+    else title = ` Questions — ${tab === "raw" ? "Raw" : "Curated"} · ${currentScope} · ${data.rawCount} raw · ${data.curatedCount} curated${data.invalid ? ` · ${data.invalid} malformed skipped` : ""}${query ? ` · filter "${shortText(query, 24)}"` : ""}`;
+    if (mode === "preview" && previewEntry) {
+      // Date stays in the top row on the left. The short id sits muted at
+      // the right edge. Full ids and other metadata are not shown.
+      const rightPlain = shortId(tab === "curated" ? previewEntry.curated?.id : previewEntry.raw?.id);
+      const rightWidth = visibleWidth(rightPlain);
+      const leftPlain = visibleWidth(title) + 1 + rightWidth > width
+        ? truncateToWidth(title, Math.max(0, width - rightWidth - 1))
+        : title;
+      const gap = Math.max(1, width - visibleWidth(leftPlain) - rightWidth);
+      const left = theme.fg("accent", theme.bold(leftPlain));
+      lines.push(truncateToWidth(`${left}${" ".repeat(gap)}${theme.fg("dim", rightPlain)}`, width));
+    } else {
+      lines.push(truncateToWidth(theme.fg("accent", theme.bold(title)), width));
+    }
     lines.push("");
 
     if (searching || (query && mode === "list")) {
@@ -258,15 +264,17 @@ function createBrowserComponent(options: {
       lines.push("");
       for (const line of wrapTextWithAnsi(pendingRaw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(` ${line}`, width));
       lines.push(theme.fg("dim", ` ${answerLines(pendingRaw).join("; ")}`));
-    } else if (mode === "correct") {
-      lines.push(theme.fg("muted", truncateToWidth(` Correct with: ${shortText(pendingRaw?.question, 56)}`, width)));
-      lines.push(theme.fg("dim", " Choose the curated decision to correct:"));
-      const entries = data.curatedEntries;
-      correctCursor = entries.length === 0 ? 0 : Math.min(Math.max(0, correctCursor), entries.length - 1);
-      const rows = entries.map((entry: any, index: number) => listRow(entry, index === correctCursor, "curated", width));
-      const view = viewport(rows, correctCursor, correctScroll, maxView());
-      correctScroll = view.scroll;
-      lines.push(...view.out);
+    } else if (mode === "confirm-delete" && pendingDelete) {
+      const entry = pendingDelete.entry;
+      const label = pendingDelete.tab === "raw" ? `Delete question ${entry.raw.id}?` : `Delete curated decision ${entry.curated.id}?`;
+      lines.push(truncateToWidth(` ${label}`, width));
+      lines.push("");
+      for (const line of wrapTextWithAnsi(entry.raw.question || "", Math.max(1, width - 1))) lines.push(truncateToWidth(` ${line}`, width));
+      lines.push(theme.fg("dim", ` ${answerLines(entry.raw).join("; ")}`));
+      if (pendingDelete.tab === "raw" && data.promoted.has(entry.raw.id)) {
+        lines.push(theme.fg("dim", " Its curated decisions are hidden too."));
+      }
+      lines.push(theme.fg("dim", " The store keeps a delete marker. History files stay intact."));
     } else {
       const cursor = clampCursor(tab);
       const view = renderList(width, tab, cursor, listScroll);
@@ -278,41 +286,44 @@ function createBrowserComponent(options: {
     if (statusLine) lines.push(truncateToWidth(theme.fg("success", ` ${statusLine}`), width));
 
     const switchHint = tab === "raw" ? "Tab curated" : "Tab raw";
+    const scopeIcon = currentScope === "user" ? "👤" : "🏠";
+    // Like the ask dialogs, the scope icon and [F1] hint lead the footer on
+    // screens where F1 switches scope (list and search).
+    const scopePrefix = mode === "list"
+      ? `${theme.fg(currentScope === "user" ? "warning" : "accent", theme.bold(scopeIcon))}${theme.fg("dim", "[F1]")} `
+      : "";
     let footer: string;
     if (mode === "help") footer = footerFor(["↑↓ scroll · ? / Esc back", "↑↓ · ? / Esc back"], width);
-    else if (mode === "correct") footer = footerFor(["↑↓ choose · Enter correct · Esc back", "Enter correct · Esc back"], width);
+    else if (mode === "confirm-delete") footer = footerFor(["Enter delete · Esc back", "Enter · Esc back"], width);
     else if (mode === "confirm-promote") footer = footerFor(["Enter promote · Esc back", "Enter · Esc back"], width);
     else if (mode === "preview") footer = footerFor(tab === "curated"
-      ? ["↑↓ scroll · e export · ← back · Esc back", "↑↓ scroll · ← / Esc back"]
-      : ["↑↓ scroll · p promote · c correct · ← back · Esc back", "↑↓ scroll · ← back · Esc back"], width);
-    else if (searching) footer = footerFor(["Type to filter · Enter keep · Esc clear · ↑↓ move", "Enter keep · Esc clear"], width);
+      ? ["↑↓ scroll · d delete · e export · ← back · Esc back", "↑↓ scroll · ← / Esc back"]
+      : ["↑↓ scroll · p promote · d delete · ← back · Esc back", "↑↓ scroll · ← back · Esc back"], width);
+    else if (searching) footer = footerFor(["Type to filter · Enter keep · Esc clear · ↑↓ move", "Enter keep · Esc clear"], width, scopePrefix);
     else footer = footerFor([
-      `↑↓ move · ${switchHint} · → preview · p promote · c correct · / search · ? help · Esc close`,
+      `↑↓ move · ${switchHint} · → preview · p promote · d delete · / search · ? help · Esc close`,
       `↑↓ move · ${switchHint} · → preview · ? help · Esc close`,
       "Tab switch · → preview · Esc close",
       "Esc close",
-    ], width);
+    ], width, scopePrefix);
     lines.push(footer);
     lines.push(rule());
     return lines;
   }
 
-  async function applyPromote(corrects?: string) {
+  async function applyPromote() {
     busy = true;
     try {
       const promoted = await promoteRecord({
         root: state.root,
         projectPath: state.projectPath,
-        scope: normalizeScope(scope),
+        scope: normalizeScope(currentScope),
         sourceRecordId: pendingRaw.id,
-        ...(corrects ? { corrects } : {}),
       });
-      const note = corrects
-        ? `Promoted ${pendingRaw.id} as a correction of ${corrects}. New curated decision: ${promoted.record.id}.`
-        : `Promoted ${pendingRaw.id} as curated decision ${promoted.record.id}.`;
+      const note = `Promoted ${pendingRaw.id} as curated decision ${promoted.record.id}.`;
       notes.push(note);
       statusLine = note;
-      data = await reload();
+      data = await reload(currentScope);
     } catch (error) {
       statusLine = `pi-questions: ${(error as Error).message}`;
     } finally {
@@ -330,26 +341,73 @@ function createBrowserComponent(options: {
     mode = "confirm-promote";
   }
 
-  function startCorrect(fromPreview: boolean) {
+  async function applyDelete() {
+    if (!pendingDelete) return;
+    busy = true;
+    try {
+      const result = await deleteRecord({
+        root: state.root,
+        projectPath: state.projectPath,
+        scope: normalizeScope(currentScope),
+        source: pendingDelete.tab,
+        recordId: pendingDelete.tab === "raw" ? pendingDelete.entry.raw.id : pendingDelete.entry.curated.id,
+      });
+      const note = pendingDelete.tab === "raw"
+        ? `Deleted question ${pendingDelete.entry.raw.id}.`
+        : `Deleted curated decision ${pendingDelete.entry.curated.id}.`;
+      notes.push(note);
+      statusLine = note;
+      void result;
+      data = await reload(currentScope);
+    } catch (error) {
+      statusLine = `pi-questions: ${(error as Error).message}`;
+    } finally {
+      busy = false;
+      pendingDelete = undefined;
+    }
+    tui.requestRender();
+  }
+
+  function startDelete(fromPreview: boolean) {
     const entry = fromPreview ? previewEntry : currentEntry();
     if (!entry) return;
-    if (tab === "curated") { statusLine = "Correct applies to raw records. Switch with Tab."; return; }
-    if (data.curatedEntries.length === 0) { statusLine = "No curated decisions exist yet. Press p to promote first."; return; }
-    pendingRaw = entry.raw;
-    correctCursor = 0;
-    correctScroll = 0;
-    mode = "correct";
+    pendingDelete = { tab, entry };
+    confirmReturn = fromPreview ? "preview" : "list";
+    mode = "confirm-delete";
   }
 
   function startExport(fromPreview: boolean) {
     void fromPreview;
     if (tab !== "curated") { statusLine = "Export uses curated decisions. Switch with Tab."; return; }
-    done({ export: true, notes });
+    done({ export: true, notes, scope: currentScope });
+  }
+
+  // F1 mirrors the ask dialog scope switch: same component, other store.
+  async function switchScope() {
+    busy = true;
+    try {
+      const other = currentScope === "user" ? "project" : "user";
+      data = await reload(other);
+      currentScope = other;
+      cursors.raw = 0;
+      cursors.curated = 0;
+      query = "";
+      searching = false;
+      listScroll = 0;
+      previewEntry = undefined;
+      mode = "list";
+      statusLine = `Now showing ${currentScope} answers.`;
+    } catch (error) {
+      statusLine = `pi-questions: ${(error as Error).message}`;
+    } finally {
+      busy = false;
+    }
+    tui.requestRender();
   }
 
   function handleActionKey(dataKey: string, fromPreview: boolean): boolean {
     if (matchesKey(dataKey, "p")) { startPromote(fromPreview); return true; }
-    if (matchesKey(dataKey, "c")) { startCorrect(fromPreview); return true; }
+    if (matchesKey(dataKey, "d")) { startDelete(fromPreview); return true; }
     if (matchesKey(dataKey, "e")) { startExport(fromPreview); return true; }
     return false;
   }
@@ -366,6 +424,8 @@ function createBrowserComponent(options: {
       tui.requestRender();
       return;
     }
+
+    if (mode === "list" && matchesKey(input, Key.f1)) { void switchScope(); return; }
 
     if (searching && mode === "list") {
       if (matchesKey(input, Key.escape)) { searching = false; query = ""; cursors[tab] = 0; }
@@ -392,22 +452,13 @@ function createBrowserComponent(options: {
       return;
     }
 
-    if (mode === "correct") {
-      if (matchesKey(input, Key.escape)) mode = "list";
-      else if (matchesKey(input, Key.up)) {
-        const length = data.curatedEntries.length;
-        if (length) correctCursor = (correctCursor - 1 + length) % length;
-      } else if (matchesKey(input, Key.down)) {
-        const length = data.curatedEntries.length;
-        if (length) correctCursor = (correctCursor + 1) % length;
-      } else if (matchesKey(input, Key.enter)) {
-        const target = data.curatedEntries[correctCursor];
-        if (target) {
-          mode = "list";
-          void applyPromote(target.curated.id);
-          return;
-        }
+    if (mode === "confirm-delete") {
+      if (matchesKey(input, Key.enter)) {
+        mode = "list";
+        void applyDelete();
+        return;
       }
+      if (matchesKey(input, Key.escape)) { pendingDelete = undefined; mode = confirmReturn; }
       tui.requestRender();
       return;
     }
@@ -474,14 +525,13 @@ async function showStatus(ctx: any, state: any, scope: string) {
   if (state.enabled && state.projectPath) {
     const raw = await readRawRecords(state.root, state.projectPath, scope);
     const curated = await readCuratedRecords(state.root, state.projectPath, scope);
-    const current = currentCuratedRecords(curated.records);
     lines.push(`${scope === "user" ? "User" : "Project"} raw records: ${raw.records.length}`);
-    lines.push(`${scope === "user" ? "User" : "Project"} current curated records: ${current.length}`);
+    lines.push(`${scope === "user" ? "User" : "Project"} current curated records: ${curated.records.length}`);
     const otherScope = scope === "user" ? "project" : "user";
     const otherRaw = await readRawRecords(state.root, state.projectPath, otherScope);
     const otherCurated = await readCuratedRecords(state.root, state.projectPath, otherScope);
     lines.push(`${otherScope === "user" ? "User" : "Project"} raw records: ${otherRaw.records.length}`);
-    lines.push(`${otherScope === "user" ? "User" : "Project"} current curated records: ${currentCuratedRecords(otherCurated.records).length}`);
+    lines.push(`${otherScope === "user" ? "User" : "Project"} current curated records: ${otherCurated.records.length}`);
   } else {
     lines.push("No records are written while the store is off.");
   }
@@ -490,8 +540,7 @@ async function showStatus(ctx: any, state: any, scope: string) {
 
 async function exportDecisions(ctx: any, state: any, scope: string, pathArg: string) {
   const curated = await readCuratedRecords(state.root, state.projectPath, scope);
-  const current = currentCuratedRecords(curated.records);
-  if (current.length === 0) {
+  if (curated.records.length === 0) {
     ctx.ui.notify(`No current curated ${scope} decisions to export.`, "info");
     return;
   }
@@ -527,10 +576,10 @@ async function openBrowser(ctx: any, state: any, scope: string, initialTab: Brow
       scope,
       initialTab,
       initialData,
-      reload: () => loadBrowserData(state, scope),
+      reload: (nextScope: string) => loadBrowserData(state, nextScope),
     }));
   for (const note of result?.notes ?? []) ctx.ui.notify(note, "info");
-  if (result?.export) await exportDecisions(ctx, state, scope, "");
+  if (result?.export) await exportDecisions(ctx, state, result.scope ?? scope, "");
 }
 
 export async function runQuestionsCommand(args: string, ctx: any) {

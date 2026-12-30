@@ -151,7 +151,7 @@ test("questions command reports invalid configuration and missing trust", async 
   });
 });
 
-test("browser previews, promotes with p, corrects with c, tabs to curated, and exports with e", async () => {
+test("browser previews, promotes with p, tabs to curated, exports with e, and deletes with d", async () => {
   const dataRoot = await tempDir("pi-questions-command-data-");
   await withDataRoot(dataRoot, async () => {
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
@@ -169,9 +169,11 @@ test("browser previews, promotes with p, corrects with c, tabs to curated, and e
     assert.ok(view.split("\n")[0].startsWith("─"));
     assert.ok(view.split("\n").at(-1).startsWith("─"));
     assert.match(view, /Questions — Raw · project · 2 raw · 0 curated/);
-    assert.match(view, /> 2026-12-29 Second\? → Answer for Second\?/);
+    assert.match(view, /> 2026-12-29 Second\?$/m);
+    assert.doesNotMatch(view, /Answer for Second/);
     assert.doesNotMatch(view, /answered|cancelled/);
     assert.match(view, /Tab curated/);
+    assert.ok(view.split("\n").some((line) => line.startsWith("🏠[F1] ")));
 
     // Move to q1 and open its preview; the full question and answer show.
     await browser.keys("down");
@@ -181,7 +183,10 @@ test("browser previews, promotes with p, corrects with c, tabs to curated, and e
     assert.match(view, /Preview — raw/);
     assert.match(view, /Question\n {2}First\?/);
     assert.match(view, /Answers\n {2}✓ Answer for First\?/);
-    assert.match(view, /id: q1/);
+    const titleLine = view.split("\n")[1];
+    assert.match(titleLine, /Preview — raw · 2026-12-29 00:00/);
+    assert.ok(titleLine.trimEnd().endsWith("q1"));
+    assert.doesNotMatch(view, /id: q1|curated: d_|single-select ·|· text ·/);
     await browser.keys("escape");
     assert.match(browser.render(), /> .*First\?/);
 
@@ -202,31 +207,20 @@ test("browser previews, promotes with p, corrects with c, tabs to curated, and e
     assert.equal(firstCurated.sourceRecordId, "q1");
     assert.equal(firstCurated.corrects, undefined);
 
-    // c on q2 opens curated targets in place; Enter corrects the q1 decision.
-    await browser.keys("up", "c");
-    assert.match(browser.render(), /Correct a curated decision/);
-    assert.match(browser.render(), /Correct with: Second\?/);
-    await browser.keys("enter");
-    assert.match(browser.render(), /Promoted q2 as a correction of d_/);
-    curated = (await readCuratedRecords(root, projectPath, "project")).records;
-    assert.equal(curated.length, 2);
-    assert.equal(curated[1].sourceRecordId, "q2");
-    assert.equal(curated[1].corrects, firstCurated.id);
-
     // Tab switches to curated; e closes and runs the export prompt.
     await browser.keys("tab");
     view = browser.render();
     assert.match(view, /Questions — Curated · project · 2 raw · 1 curated/);
-    assert.match(view, /Second\? → Answer for Second\?/);
+    assert.match(view, /First\?$/m);
+    assert.doesNotMatch(view, /Answer for First/);
     await browser.keys("e");
     await browser.done;
+    assert.equal(browser.notes.length, 2);
     assert.match(browser.notes[0].message, /Promoted q1 as curated decision d_/);
-    assert.match(browser.notes[1].message, /Promoted q2 as a correction of d_/);
     assert.match(browser.notes.at(-1).message, new RegExp(`Exported curated project decisions to ${exportPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
     const markdown = await readFile(exportPath, "utf8");
-    assert.match(markdown, /## Second question|## Second\?/);
-    assert.match(markdown, /Corrects: `d_/);
-    assert.doesNotMatch(markdown, /## First\?/);
+    assert.match(markdown, /## First\?/);
+    assert.doesNotMatch(markdown, /## Second\?/);
 
     // The status and direct export subcommands keep their old behavior.
     const statusHost = host(cwd);
@@ -239,8 +233,29 @@ test("browser previews, promotes with p, corrects with c, tabs to curated, and e
     await commands.get("questions").handler(`export ${jsonPath}`, exportHost.ctx);
     const json = JSON.parse(await readFile(jsonPath, "utf8"));
     assert.equal(json.length, 1);
-    assert.equal(json[0].record.id, "q2");
-    assert.equal(json[0].corrects, firstCurated.id);
+    assert.equal(json[0].record.id, "q1");
+    assert.equal(json[0].corrects, undefined);
+
+    // d asks for inline confirmation. Cancelling keeps the record; confirming
+    // hides the promoted question and its curated decision everywhere.
+    const deleter = await startBrowser(cwd, commands, "raw");
+    await deleter.keys("down", "d");
+    assert.match(deleter.render(), /Delete question q1\?/);
+    assert.match(deleter.render(), /curated decisions are hidden too/);
+    assert.match(deleter.render(), /delete marker/);
+    await deleter.keys("escape");
+    assert.match(deleter.render(), /> .*First\?/);
+    await deleter.keys("d", "enter");
+    assert.match(deleter.render(), /Deleted question q1\./);
+    assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id), ["q2"]);
+    assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
+    assert.match(deleter.render(), /1 raw · 0 curated/);
+    assert.doesNotMatch(deleter.render(), /First\?/);
+    await deleter.keys("tab");
+    assert.match(deleter.render(), /No current curated project decisions yet/);
+    await deleter.keys("escape");
+    await deleter.done;
+    assert.match(deleter.notes.at(-1).message, /Deleted question q1\./);
   });
 });
 
@@ -258,12 +273,12 @@ test("browser search filters live, help overlays, and Escape unwinds levels", as
     let view = browser.render();
     assert.match(view, /Search: dark/);
     assert.match(view, /Dark theme\?/);
-    assert.doesNotMatch(view, /Second\? →/);
+    assert.doesNotMatch(view, /Second\?/);
 
     // Escape clears search and filter; the full list returns.
     await browser.keys("escape");
     view = browser.render();
-    assert.match(view, /Second\? →/);
+    assert.match(view, /Second\?/);
     assert.doesNotMatch(view, /Search:/);
 
     // ? shows help and returns to the list.
@@ -307,6 +322,16 @@ test("browser handles the user scope", async () => {
     const browser = await startBrowser(cwd, commands, "user raw");
     assert.match(browser.render(), /Questions — Raw · user/);
     assert.match(browser.render(), /Global preference\?/);
+    assert.ok(browser.render().split("\n").some((line) => line.startsWith("👤[F1] ")));
+    // F1 switches the list to the other store and back.
+    await browser.keys("f1");
+    assert.match(browser.render(), /Questions — Raw · project/);
+    assert.match(browser.render(), /Now showing project answers\./);
+    assert.match(browser.render(), /No project answers recorded yet/);
+    assert.doesNotMatch(browser.render(), /Global preference\?/);
+    await browser.keys("f1");
+    assert.match(browser.render(), /Questions — Raw · user/);
+    assert.match(browser.render(), /Global preference\?/);
     await browser.keys("p", "enter");
     assert.equal((await readCuratedRecords(root, projectPath, "user")).records.length, 1);
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
@@ -316,7 +341,7 @@ test("browser handles the user scope", async () => {
   });
 });
 
-test("browser preview actions, correct escape, and search enter keep the filter", async () => {
+test("browser preview actions, delete cancel, and search enter keep the filter", async () => {
   const dataRoot = await tempDir("pi-questions-command-data-");
   await withDataRoot(dataRoot, async () => {
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
@@ -353,20 +378,21 @@ test("browser preview actions, correct escape, and search enter keep the filter"
     assert.match(browser.notes[0].message, /Promoted q2 as curated decision d_/);
 
     const second = await startBrowser(cwd, commands, "raw");
-    // Escape leaves correction targeting without writing.
-    await second.keys("c", "escape");
+    // Escape cancels a delete confirmation without writing a marker.
+    await second.keys("d", "escape");
     assert.match(second.render(), /Questions — Raw/);
+    assert.equal((await readRawRecords(root, projectPath, "project")).records.length, 2);
     assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 1);
     // Enter in search keeps the filter and returns keys to the list.
     await second.keys("/", "f", "i", "r", "s", "t", "enter");
     let view = second.render();
     assert.match(view, /Search: first/);
     assert.match(view, /> .*First\?/);
-    assert.doesNotMatch(view, /Second\? →/);
+    assert.doesNotMatch(view, /Second\?/);
     await second.keys("down");
     assert.match(second.render(), /> .*First\?/);
     await second.keys("escape");
-    assert.match(second.render(), /Second\? →/);
+    assert.match(second.render(), /Second\?/);
     await second.keys("escape");
     await second.done;
     assert.equal(second.notes.length, 0);

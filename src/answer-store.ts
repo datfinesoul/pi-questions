@@ -25,7 +25,16 @@ export interface CuratedRecordInput {
   projectPath: string;
   scope: AnswerStoreScope;
   sourceRecordId: string;
-  corrects?: string;
+  timestamp?: string;
+  id?: string;
+}
+
+export interface DeleteRecordInput {
+  root: string;
+  projectPath: string;
+  scope: AnswerStoreScope;
+  source: AnswerStoreSource;
+  recordId: string;
   timestamp?: string;
   id?: string;
 }
@@ -137,24 +146,72 @@ export async function recordQuestionResult(input: RawRecordInput) {
   return { path, record };
 }
 
+// Deletion appends a tombstone marker instead of rewriting the file. The
+// marker hides its target in every reader, so browser, history, status, and
+// export all agree, while the files keep the full history.
+function visibleRecords(records: any[]): any[] {
+  const deleted = new Set(records.map((record) => record.deletedRecordId).filter((value) => typeof value === "string"));
+  return records.filter((record) => typeof record.deletedRecordId !== "string" && !deleted.has(record.id));
+}
+
+async function readVisibleJsonl(path: string) {
+  const { records, invalid } = await readJsonl(path);
+  return { records: visibleRecords(records), invalid };
+}
+
+function tombstoneRecord(input: DeleteRecordInput, deletedRecordId: string) {
+  return {
+    version: ANSWER_STORE_VERSION,
+    id: input.id ?? `x_${randomUUID()}`,
+    timestamp: input.timestamp ?? new Date().toISOString(),
+    scope: input.scope,
+    projectPath: input.projectPath,
+    deletedRecordId,
+  };
+}
+
+// Deleting a raw record also tombstones curated decisions sourced from it.
+// Deleting a curated record leaves its raw record in place.
+export async function deleteRecord(input: DeleteRecordInput) {
+  if (input.source === "raw") {
+    const raw = await readRawRecords(input.root, input.projectPath, input.scope);
+    if (!raw.records.some((record) => record.id === input.recordId)) {
+      throw new Error(`Raw record ${input.recordId} was not found in the ${input.scope} store.`);
+    }
+    const curated = await readCuratedRecords(input.root, input.projectPath, input.scope);
+    const marker = tombstoneRecord(input, input.recordId);
+    const path = answersPath(input.root, input.projectPath, input.scope);
+    await appendJsonl(path, marker);
+    const deletedCuratedIds: string[] = [];
+    for (const record of curated.records.filter((candidate) => candidate.sourceRecordId === input.recordId)) {
+      const curatedMarker = tombstoneRecord(input, record.id);
+      await appendJsonl(curatedPath(input.root, input.projectPath, input.scope), curatedMarker);
+      deletedCuratedIds.push(record.id);
+    }
+    return { path, record: marker, deletedCuratedIds };
+  }
+  const curated = await readCuratedRecords(input.root, input.projectPath, input.scope);
+  if (!curated.records.some((record) => record.id === input.recordId)) {
+    throw new Error(`Curated record ${input.recordId} was not found in the ${input.scope} store.`);
+  }
+  const marker = tombstoneRecord(input, input.recordId);
+  const path = curatedPath(input.root, input.projectPath, input.scope);
+  await appendJsonl(path, marker);
+  return { path, record: marker, deletedCuratedIds: [input.recordId] };
+}
+
 export async function readRawRecords(root: string, projectPath: string, scope: AnswerStoreScope) {
-  return readJsonl(answersPath(root, projectPath, scope));
+  return readVisibleJsonl(answersPath(root, projectPath, scope));
 }
 
 export async function readCuratedRecords(root: string, projectPath: string, scope: AnswerStoreScope) {
-  return readJsonl(curatedPath(root, projectPath, scope));
+  return readVisibleJsonl(curatedPath(root, projectPath, scope));
 }
 
 export async function promoteRecord(input: CuratedRecordInput) {
   const raw = await readRawRecords(input.root, input.projectPath, input.scope);
   if (!raw.records.some((record) => record.id === input.sourceRecordId)) {
     throw new Error(`Raw record ${input.sourceRecordId} was not found in the ${input.scope} store.`);
-  }
-  if (input.corrects) {
-    const curated = await readCuratedRecords(input.root, input.projectPath, input.scope);
-    if (!curated.records.some((record) => record.id === input.corrects)) {
-      throw new Error(`Curated record ${input.corrects} was not found in the ${input.scope} store.`);
-    }
   }
   const record: Record<string, unknown> = {
     version: ANSWER_STORE_VERSION,
@@ -164,15 +221,9 @@ export async function promoteRecord(input: CuratedRecordInput) {
     projectPath: input.projectPath,
     sourceRecordId: input.sourceRecordId,
   };
-  if (input.corrects) record.corrects = input.corrects;
   const path = curatedPath(input.root, input.projectPath, input.scope);
   await appendJsonl(path, record);
   return { path, record };
-}
-
-export function currentCuratedRecords(curated: any[]): any[] {
-  const superseded = new Set(curated.map((record) => record.corrects).filter((value) => typeof value === "string"));
-  return curated.filter((record) => !superseded.has(record.id));
 }
 
 export function sortNewest(records: any[]): any[] {
@@ -232,7 +283,6 @@ export function summarizeRecord(entry: any, full = false) {
   };
   if (curated) {
     base.curatedId = curated.id;
-    if (curated.corrects) base.corrects = curated.corrects;
   }
   if (full) {
     return {
@@ -276,7 +326,7 @@ export async function queryHistory(input: {
 
   const entries = source === "raw"
     ? raw.records.map((record) => ({ raw: record }))
-    : currentCuratedRecords(curated.records).map((entry) => ({ curated: entry }))
+    : curated.records.map((entry) => ({ curated: entry }))
         .map((entry) => resolved.find((candidate) => candidate.curated.id === entry.curated.id))
         .filter(Boolean);
 
@@ -302,15 +352,13 @@ export async function exportCurated(input: {
 }) {
   const raw = await readRawRecords(input.root, input.projectPath, input.scope);
   const curated = await readCuratedRecords(input.root, input.projectPath, input.scope);
-  const current = currentCuratedRecords(curated.records);
-  const resolved = current
+  const resolved = curated.records
     .map((entry) => resolveCurated([entry], raw.records)[0])
     .filter(Boolean);
   if (input.format === "json") {
     const items = resolved.map((entry: any) => ({
       curatedId: entry.curated.id,
       sourceRecordId: entry.curated.sourceRecordId,
-      ...(entry.curated.corrects ? { corrects: entry.curated.corrects } : {}),
       promotedAt: entry.curated.timestamp,
       record: entry.raw,
     }));
@@ -322,7 +370,6 @@ export async function exportCurated(input: {
     lines.push(`## ${rawRecord.question ?? "(no question)"}`, "");
     lines.push(`- Curated id: \`${entry.curated.id}\``);
     lines.push(`- Source id: \`${entry.curated.sourceRecordId}\``);
-    if (entry.curated.corrects) lines.push(`- Corrects: \`${entry.curated.corrects}\``);
     lines.push(`- Status: ${rawRecord.status ?? "unknown"}`);
     lines.push(`- Mode: ${rawRecord.mode ?? "unknown"}`);
     lines.push(`- Time: ${rawRecord.timestamp ?? "unknown"}`);

@@ -162,20 +162,20 @@ The extension exposes the read-only `question_history` tool only when the store 
 
 #### Curate and export
 
-Use the human `/questions` command to browse records and manage curated decisions. The model cannot promote records or export files.
+Use the human `/questions` command to browse records and manage curated decisions. The model cannot promote, delete, or export records.
 
 | Command | Behavior |
 | --- | --- |
 | `/questions` | Open the questions browser on the raw records tab. |
 | `/questions status` | Show the setting, store directory, project path, and record counts. |
-| `/questions raw` | Select a raw record and show details, promote it, or promote it as a correction. |
-| `/questions curated` | Select a current curated decision and show its details. |
+| `/questions raw` | Open the browser on the raw records tab. |
+| `/questions curated` | Open the browser on the curated decisions tab. |
 | `/questions export [path]` | Export current curated decisions to a Markdown or JSON file. Without a path, the command asks for one. |
 | `/questions user ...` | Run the same action for the user scope. |
 
-The browser shows the question and the answer in each row. The browser lists answered records only. Cancelled and unavailable results stay in the store. A `◆` icon marks a promoted raw record. Press Right arrow or Enter to open a full preview of the selected record. Press Tab to switch between raw records and curated decisions. Press `p` to promote a raw record to a curated decision. Press `c` to correct a curated decision with the selected raw record. Press `e` to export curated decisions. Press `/` to search the question, details, options, and answers as you type. Press `?` to show all keys. Press Escape to go back, clear the search, or close the browser. The browser stays open after a promotion or correction.
+The browser shows the question in each row. Open a preview to read the answer. The browser lists answered records only. Cancelled and unavailable results stay in the store. A `◆` icon marks a promoted raw record. Press Right arrow or Enter to open a full preview of the selected record. Press Tab to switch between raw records and curated decisions. Press F1 to switch between project and user answers. Press `p` to promote a raw record to a curated decision. Press `d` to delete the selected record. Deletion appends a marker to the store. The browser, the history tool, status counts, and exports hide marked records. Deleting a raw record also hides its curated decisions. Deleting a curated decision keeps its raw record. Press `e` to export curated decisions. Press `/` to search the question, details, options, and answers as you type. Press `?` to show all keys. Press Escape to go back, clear the search, or close the browser. The browser stays open after a promotion or deletion.
 
-A promotion appends a curated record that points to the raw record. A correction appends a new curated record that names the earlier curated record. The earlier records stay in the file. Curated queries and exports return current records by default.
+A promotion appends a curated record that points to the raw record. The earlier records stay in the file. Curated queries and exports return current records by default.
 
 A `.json` export path writes an array of curated entries with resolved raw records. Other paths write Markdown. Each export includes the curated id and source record id. Export is the only extension path from the store to a project document. The extension never writes project documents automatically.
 

@@ -29,7 +29,8 @@ test('every preview includes context and choice previews include option descript
   const single = result.stdout.split('SINGLE-SELECT\n')[1].split('MULTI-SELECT\n')[0];
   const multi = result.stdout.split('MULTI-SELECT\n')[1].split('BROWSER\n')[0];
   const browser = result.stdout.split('BROWSER\n')[1];
-  assert.match(browser, /Preview — raw/);
+  assert.match(browser, /Preview — raw · 2026-12-29 00:00/);
+  assert.doesNotMatch(browser, /id: preview-q1|single-select · project/);
   assert.match(browser, /Which editor theme should the sample use\?/);
   assert.match(browser, /✓ 1\. Dark/);
   assert.match(browser, /✓ Feedback: High contrast at night/);
