@@ -17,7 +17,7 @@ const RELOAD_STATUS = "Run /reload to load the decision rule";
 
 function reportInvalidBlock(ctx: ExtensionContext, path: string) {
 	ctx.ui.notify(
-		`pi-questions: ${path} has one decision-rule marker but not the other. Fix the markers and run /reload.`,
+		`pi-questions: ${path} has damaged decision-rule markers. Fix the markers and run /reload.`,
 		"warning",
 	);
 }

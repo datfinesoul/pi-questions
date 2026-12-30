@@ -21,6 +21,8 @@ All notable changes to this project are documented in this file. The format foll
 
 - Keep `/questions` browser lines within the terminal width. Long answers, search text, and narrow layouts no longer overflow the TUI.
 - Return to the curated list after removing curation from a curated preview. The browser no longer keeps a removed decision in the preview.
+- Treat reversed or duplicated decision-rule markers as damaged. The extension now leaves such a file unchanged and reports the damaged markers.
+- Refuse to overwrite a configuration file that is not a valid JSON object. The extension keeps the file unchanged so the user can fix or delete it.
 
 ## [0.9.0] - 2026-12-03
 

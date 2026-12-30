@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { CONTEXT_FRAME_GUIDELINE, RULE_END, RULE_START, buildRuleBlock, parseConfig, upsertRuleBlock } from "../src/decision-rule.ts";
+import { CONTEXT_FRAME_GUIDELINE, RULE_END, RULE_START, buildRuleBlock, parseConfig, upsertRuleBlock, writeConfig } from "../src/decision-rule.ts";
 import { loadExtension, loadRuntime } from "./helpers/extension.js";
 const { OFFER_TITLE, OFFER_PARAGRAPHS, OFFER_CHOICES, OFFER_HINT, STORE_OFFER_TITLE, STORE_OFFER_PARAGRAPHS, STORE_OFFER_CHOICES } = await loadRuntime('../src/startup-offer.ts');
 
@@ -109,6 +109,33 @@ test("a damaged marker pair is never rewritten", () => {
   for (const text of [`# Project\n${RULE_START}\n`, `# Project\n${RULE_END}\n`]) {
     assert.deepEqual(upsertRuleBlock(text), { content: text, action: "invalid" });
   }
+});
+
+test("reversed or duplicated markers are damaged and never rewritten", () => {
+  const block = buildRuleBlock();
+  const damaged = [
+    `# Project\n${RULE_END}\nold text\n${RULE_START}\n`,
+    `${block}\nmiddle\n${block}\n`,
+    `# Project\n${RULE_START}\n${RULE_START}\nold text\n${RULE_END}\n`,
+    `# Project\n${RULE_START}\nold text\n${RULE_END}\n${RULE_END}\n`,
+  ];
+  for (const text of damaged) {
+    assert.deepEqual(upsertRuleBlock(text), { content: text, action: "invalid" });
+  }
+});
+
+test("writeConfig refuses to overwrite a structurally invalid configuration", async () => {
+  for (const content of ['{"custom":1, BROKEN', "[]", '"text"']) {
+    const cwd = await project({ ".pi/questions.json": content });
+    await assert.rejects(writeConfig(cwd, { answerStore: "on" }), /Refusing to overwrite/);
+    assert.equal(await readFile(join(cwd, ".pi", "questions.json"), "utf8"), content);
+  }
+});
+
+test("writeConfig still preserves unknown keys in a valid object", async () => {
+  const cwd = await project({ ".pi/questions.json": '{"custom":1,"decisionRule":"maybe"}' });
+  await writeConfig(cwd, { answerStore: "on" });
+  assert.deepEqual(await readConfigFile(cwd), { custom: 1, decisionRule: "maybe", answerStore: "on" });
 });
 
 test("configuration parsing keeps unknown keys and reports invalid values", () => {
@@ -271,6 +298,21 @@ test("an invalid configuration is reported before the offer", async () => {
   assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on", answerStore: "on" });
 });
 
+test("an unparseable configuration is reported and never overwritten", async () => {
+  const broken = '{"custom":1, BROKEN';
+  const cwd = await project({ ".pi/questions.json": broken });
+  const ctx = host(cwd);
+  await start(ctx);
+
+  assert.match(ctx.notes[0].message, /not valid JSON/);
+  assert.equal(ctx.notes[0].level, "warning");
+  // Accepting the offer must not discard the broken file's contents.
+  assert.equal(await readFile(join(cwd, ".pi", "questions.json"), "utf8"), broken);
+  assert.match(ctx.notes.at(-1).message, /Refusing to overwrite/);
+  // The store sync still runs silently because the store stays off.
+  assert.equal(ctx.notes.some((note) => note.message.includes("answer-store setup failed")), false);
+});
+
 test("a damaged marker pair reports a warning and records nothing", async () => {
   const cwd = await project({ "AGENTS.md": `# Project\n${RULE_START}\n` });
   const ctx = host(cwd);
@@ -278,7 +320,7 @@ test("a damaged marker pair reports a warning and records nothing", async () => 
 
   assert.equal(ctx.prompts.length, 1);
   assert.equal(ctx.notes[0].level, "warning");
-  assert.match(ctx.notes[0].message, /one decision-rule marker but not the other/);
+  assert.match(ctx.notes[0].message, /damaged decision-rule markers/);
   assert.equal(existsSync(join(cwd, ".pi", "questions.json")), false);
   assert.equal(await readFile(join(cwd, "AGENTS.md"), "utf8"), `# Project\n${RULE_START}\n`);
 });

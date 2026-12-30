@@ -88,7 +88,7 @@ The extension records one decision for each project. A global installation still
 | --- | --- | --- |
 | Project | `<project>/.pi/questions.json` | Written at the working directory. Read only after Pi grants project trust. |
 
-The extension creates the file and keeps unknown keys. A missing file means the project has no decision yet.
+The extension creates the file and keeps unknown keys. It does not overwrite a file that is not a valid JSON object. Fix or delete such a file first. A missing file means the project has no decision yet.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -205,7 +205,7 @@ The extension owns only the text between two markers:
 <!-- pi-questions:decision-rule:end -->
 ```
 
-An update replaces that block and leaves other text intact. The extension does not change a file that has one marker but not the other. It reports the damaged markers instead. After a package update, the next session replaces an outdated block and shows a notification.
+An update replaces that block and leaves other text intact. The extension treats a file as damaged when a marker has no partner, when the markers are in the wrong order, or when a marker appears more than once. It does not change a damaged file. It reports the damaged markers instead. After a package update, the next session replaces an outdated block and shows a notification.
 
 The block lives in `AGENTS.md` in the working directory. Pi loads a context file from its own directory and from each directory below it. A later session that starts in a subdirectory reads another `AGENTS.md` and does not see the rule. Copy the marked block into the subdirectory file to extend the rule there.
 
@@ -213,7 +213,7 @@ The block lives in `AGENTS.md` in the working directory. Pi loads a context file
 
 The extension registers the `ask_user_question` tool and opens a custom component in interactive terminal sessions. RPC, JSON, and print sessions return `unavailable` without opening a dialog. The extension also registers the human `/questions` command. When the answer store is on, the extension activates the read-only `question_history` tool.
 
-On `session_start`, the extension reads the project configuration. It offers the decision-question rule when the project has no decision and no rule block yet. It then writes the block, records the decision, and shows a notification. When the decision is `"on"` or `"recover"`, it keeps the owned block current. It writes one project configuration file and one marked block in `AGENTS.md`. It starts no background process. The optional retry can cause one additional model request through Pi.
+On `session_start`, the extension reads the project configuration. It offers the decision-question rule when the project has no decision yet. It then writes the block, records the decision, and shows a notification. When the decision is `"on"` or `"recover"`, it keeps the owned block current. It writes one project configuration file and one marked block in `AGENTS.md`. It starts no background process. The optional retry can cause one additional model request through Pi.
 
 Results contain model-facing text and structured `details`: `status`, `question`, `context`, `mode`, `answers`, and an optional `message`. Status is `answered`, `cancelled`, or `unavailable`. Answers contain a type, label, and value. Listed options also include a one-based index. Choice answers retain option order, followed by custom text. A single-select answer contains at most one listed option, and it can also include custom text.
 

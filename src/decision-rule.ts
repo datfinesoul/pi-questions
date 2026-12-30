@@ -46,22 +46,27 @@ export function buildRuleBlock(): string {
   return RULE_LINES.join("\n");
 }
 
-export function hasRuleBlock(text: string): boolean {
-  return text.includes(RULE_START) && text.includes(RULE_END);
+function countMarker(text: string, marker: string): number {
+  return text.split(marker).length - 1;
 }
 
-export function hasPartialRuleBlock(text: string): boolean {
-  const start = text.includes(RULE_START);
-  const end = text.includes(RULE_END);
-  return start !== end;
+export function hasRuleBlock(text: string): boolean {
+  if (countMarker(text, RULE_START) !== 1 || countMarker(text, RULE_END) !== 1) return false;
+  return text.indexOf(RULE_START) < text.indexOf(RULE_END);
+}
+
+// Any marker that does not form exactly one ordered pair is damaged:
+// a missing partner, a reversed pair, or duplicated markers.
+export function hasDamagedRuleBlock(text: string): boolean {
+  return (text.includes(RULE_START) || text.includes(RULE_END)) && !hasRuleBlock(text);
 }
 
 // Replace only the marked block. Append it when the file has no markers.
-// Return the input unchanged when one marker is missing, so a damaged file is
+// Return the input unchanged when markers are damaged, so a damaged file is
 // never rewritten.
 export function upsertRuleBlock(text: string): { content: string; action: UpsertAction } {
   const current = typeof text === "string" ? text : "";
-  if (hasPartialRuleBlock(current)) {
+  if (hasDamagedRuleBlock(current)) {
     return { content: current, action: "invalid" };
   }
   if (hasRuleBlock(current)) {
@@ -150,11 +155,28 @@ export async function readConfig(cwd: string): Promise<{
   return { ...parsed, path, exists: text !== null };
 }
 
+function isStructurallyInvalidConfig(text: string | null): boolean {
+  if (typeof text !== "string" || text.trim().length === 0) return false;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return !parsed || typeof parsed !== "object" || Array.isArray(parsed);
+  } catch {
+    return true;
+  }
+}
+
 // Keep unknown keys so another feature or a newer version can share the file.
+// Refuse to overwrite a file that is not a JSON object: an unparseable file
+// may hold keys the user still needs, and replacing it would discard them.
+// A valid object with an invalid field value is safe to rewrite, because
+// parseConfig keeps its raw keys.
 export async function writeConfig(cwd: string, patch: Settings): Promise<string> {
   const path = configPath(cwd);
   const text = await readTextFile(path);
-  const { raw } = parseConfig(text);
+  const { raw, error } = parseConfig(text);
+  if (error && isStructurallyInvalidConfig(text)) {
+    throw new Error(`${path}: ${error}. Refusing to overwrite it; fix or delete it first.`);
+  }
   const next = { ...raw, ...patch };
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${JSON.stringify(next, null, 2)}\n`, "utf8");
