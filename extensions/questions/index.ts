@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { AskUserQuestionMode, AskUserQuestionResultDetails } from "./types.ts";
-import { askText, askChoice } from "./ui.ts";
+import { askText, askChoice, type ScopeState } from "./ui.ts";
 import { normalizeOptions, getOtherLabel, cancelledResult, unavailableResult, buildResult, withUILock } from "../../src/questions.ts";
 import { CONTEXT_FRAME_GUIDELINE, CONFIRMATION_GUIDELINES, installRuleBlock, readConfig, writeConfig } from "../../src/decision-rule.ts";
 import { normalizeScope, recordQuestionResult, resolveStoreState } from "../../src/answer-store.ts";
@@ -92,7 +92,7 @@ const OptionSchema = Type.Object({
 	})),
 });
 
-async function recordResult(ctx: any, params: any, result: any) {
+async function recordResult(ctx: any, params: any, result: any, selectedScope: "project" | "user" = normalizeScope(params.scope)) {
 	try {
 		const state = await resolveStoreState(ctx);
 		if (!state.enabled || !state.projectPath || !result?.details) return result;
@@ -102,7 +102,7 @@ async function recordResult(ctx: any, params: any, result: any) {
 		await recordQuestionResult({
 			root: state.root,
 			projectPath: state.projectPath,
-			scope: normalizeScope(params.scope),
+			scope: selectedScope,
 			details: result.details,
 			options: normalizeOptions(params.options),
 			sessionId,
@@ -194,33 +194,42 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			const options = normalizeOptions(params.options);
 			const context = params.details?.trim() || undefined;
 			const mode: AskUserQuestionMode = options.length === 0 ? "text" : params.multiSelect ? "multi-select" : "single-select";
+			const scopeState: ScopeState = { scope: normalizeScope(params.scope) };
+			let storeEnabled = false;
+			try {
+				const state = await resolveStoreState(ctx);
+				storeEnabled = Boolean(state.enabled && state.projectPath);
+			} catch {
+				storeEnabled = false;
+			}
+			const dialogScopeState = storeEnabled ? scopeState : undefined;
 
 			if (signal?.aborted) {
-				return recordResult(ctx, params, cancelledResult(params.question, mode, context));
+				return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
 			}
 
 			if (!ctx.hasUI || ctx.mode !== "tui") {
-				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context));
+				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context), scopeState.scope);
 			}
 
 			return withUILock(async () => {
 				// Calls can be aborted while another tool holds the shared UI lock.
-				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context));
+				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
 				if (mode === "text") {
-					const answer = await askText(ctx, params.question, context, signal);
+					const answer = await askText(ctx, params.question, context, signal, dialogScopeState);
 					if (answer === undefined) {
-						return recordResult(ctx, params, cancelledResult(params.question, mode, context));
+						return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
 					}
 					return recordResult(ctx, params, buildResult(params.question, context, mode, [
 						{ type: "text", label: answer.trim(), value: answer.trim() },
-					]));
+					]), scopeState.scope);
 				}
 
-				const answers = await askChoice(ctx, params.question, context, options, mode, signal);
+				const answers = await askChoice(ctx, params.question, context, options, mode, signal, dialogScopeState);
 				if (!answers) {
-					return recordResult(ctx, params, cancelledResult(params.question, mode, context));
+					return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope);
 				}
-				return recordResult(ctx, params, buildResult(params.question, context, mode, answers));
+				return recordResult(ctx, params, buildResult(params.question, context, mode, answers), scopeState.scope);
 			});
 		},
 

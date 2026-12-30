@@ -29,10 +29,13 @@ test('every preview includes context and choice previews include option descript
   const single = result.stdout.split('SINGLE-SELECT\n')[1].split('MULTI-SELECT\n')[0];
   const multi = result.stdout.split('MULTI-SELECT\n')[1];
   assert.match(text, /Name a temporary environment for reviewing a feature/);
-  assert.match(text, /Your answer\n─{88}\nPreview environment\n─{88}\nEnter submit/);
+  assert.match(text, /🏠\[F1\] Enter submit/);
+  assert.match(text, /Your answer\n─{88}\nPreview environment\n─{88}\n🏠\[F1\] Enter submit/);
   assert.doesNotMatch(result.stdout, /[\u001b\u0007]/);
   assert.match(single, /Choose one environment for the sample release/);
+  assert.match(single, /🏠\[F1\] ↑↓ navigate/);
   assert.match(multi, /Choose environments independently for the sample release/);
+  assert.match(multi, /👤\[F1\] ↑↓ navigate/);
   for (const sample of [single, multi]) {
     for (const description of [
       'A workspace for early changes and experiments.',

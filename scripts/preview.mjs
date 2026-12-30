@@ -18,16 +18,18 @@ if (args.length !== 0 && (args.length !== 2 || args[0] !== '--width' || !Number.
       ['TEXT', {
         question: 'What should this environment be called?',
         details: 'Name a temporary environment for reviewing a feature. This sample creates nothing.',
+        scope: 'project',
       }, ['Preview environment']],
       ['SINGLE-SELECT', {
         question: 'Which environment should receive the change?',
         details: 'Choose one environment for the sample release. Feedback is optional. No changes will be applied.',
         options,
+        scope: 'project',
       }, ['2']],
       ['MULTI-SELECT', {
         question: 'Which environments should receive the change?',
         details: 'Choose environments independently for the sample release. No changes will be applied.',
-        options, multiSelect: true,
+        options, multiSelect: true, scope: 'user',
       }, ['1', '2']],
     ];
     for (const [label, params, keys] of samples) {

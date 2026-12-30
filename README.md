@@ -62,7 +62,7 @@ The tool has three question types: **Text**, **Single-select**, and **Multi-sele
 
 - **Text:** Type an answer. Press Enter to submit or Esc to cancel. Empty text answers are permitted.
 - **Single-select:** Use Up and Down to move the cursor. Press **SPACE** or the option number to select it, and press it again to clear the selection. When an answer is selected, Enter on an option row moves the cursor to Submit. Press Enter again to submit. Selecting another option replaces the first.
-- **Multi-select:** Use **SPACE** to toggle an option, or press 1–9 to toggle that numbered option. When at least one answer is selected, Enter on an option row moves the cursor to Submit. Press Enter again to submit. Enter on Other opens custom text entry.
+- **Multi-select:** Use **SPACE** to select or clear an option, or press 1–9 to select or clear that numbered option. When at least one answer is selected, Enter on an option row moves the cursor to Submit. Press Enter again to submit. Enter on Other opens custom text entry.
 - **Feedback and Other:** Both choice types end with a custom text row. Single-select calls it `[Feedback]` and multi-select calls it `[Other]`. The row takes the next number after the last option. Its number or SPACE opens the text editor. The row fills as soon as the editor opens. Enter saves the text. Enter with empty text clears the saved text. After Enter saves text, the cursor moves to Submit. Esc returns to the choices and keeps the saved text. In a single-select question, the extension returns the custom text together with the selected option. Custom text must not be empty.
 - **Cancel:** Press Esc to cancel any question type.
 
@@ -141,7 +141,7 @@ The answer store is off by default. Set `answerStore` to `"on"` in `.pi/question
 }
 ```
 
-The extension records each result without a model turn or a model file edit. It records `answered`, `cancelled`, and `unavailable` outcomes. A store write failure shows a warning and does not change the tool result. The extension records only when the project is trusted.
+The extension records each result without a model turn or a model file edit. It records `answered`, `cancelled`, and `unavailable` outcomes. A store write failure shows a warning and does not change the tool result. The extension records only when the project is trusted. When the store is on, each question dialog shows a store icon and a `[F1]` hint at the bottom left of the footer. The icon is `🏠` for project scope and `👤` for user scope. The project scope is the default. Press F1 to switch the scope before submitting.
 
 The base directory is `$XDG_DATA_HOME/pi-questions` when `XDG_DATA_HOME` is an absolute path. Otherwise it is `~/.local/share/pi-questions`. The project path is the canonical working directory with symlinks resolved. The directory name uses a SHA-256 hash of that path.
 

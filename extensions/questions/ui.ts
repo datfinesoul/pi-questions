@@ -23,6 +23,29 @@ function addWrapped(lines: string[], text: string, width: number, indent = ""): 
 	}
 }
 
+export interface ScopeState {
+	scope: "project" | "user";
+}
+
+function scopeIcon(scope: "project" | "user"): string {
+	return scope === "user" ? "👤" : "🏠";
+}
+
+function scopeFooter(hint: string, scopeState: ScopeState | undefined, theme: any, leadingSpace: boolean): string {
+	if (!scopeState) return theme.fg("dim", leadingSpace ? ` ${hint}` : hint);
+	const color = scopeState.scope === "user" ? "warning" : "accent";
+	const icon = theme.fg(color, theme.bold(scopeIcon(scopeState.scope)));
+	const keyHint = theme.fg("dim", "[F1]");
+	return `${icon}${keyHint} ${theme.fg("dim", hint)}`;
+}
+
+function toggleScope(scopeState: ScopeState | undefined, refresh: () => void): boolean {
+	if (!scopeState) return false;
+	scopeState.scope = scopeState.scope === "project" ? "user" : "project";
+	refresh();
+	return true;
+}
+
 // Custom dialogs expose done(), unlike ctx.ui.editor(), so all modes can
 // close on abort. Dispose removes listeners when Pi removes the component.
 function bindAbort(signal: AbortSignal | undefined, cancel: () => void): () => void {
@@ -31,7 +54,7 @@ function bindAbort(signal: AbortSignal | undefined, cancel: () => void): () => v
 	return () => signal?.removeEventListener("abort", cancel);
 }
 
-export async function askText(ctx: any, question: string, context: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
+export async function askText(ctx: any, question: string, context: string | undefined, signal?: AbortSignal, scopeState?: ScopeState): Promise<string | undefined> {
 	return ctx.ui.custom((tui: any, theme: any, _kb: any, done: (value: string | undefined) => void) => {
 		const editor = new Editor(tui, createEditorTheme(theme));
 		const dispose = bindAbort(signal, () => done(undefined));
@@ -41,7 +64,9 @@ export async function askText(ctx: any, question: string, context: string | unde
 			invalidate: () => editor.invalidate(),
 			handleInput(data: string) {
 				if (matchesKey(data, Key.escape)) done(undefined);
-				else editor.handleInput(data);
+				else if (scopeState && matchesKey(data, Key.f1)) {
+					toggleScope(scopeState, () => {});
+				} else editor.handleInput(data);
 				tui.requestRender();
 			},
 			render(width: number) {
@@ -55,7 +80,7 @@ export async function askText(ctx: any, question: string, context: string | unde
 				lines.push("");
 				addWrapped(lines, theme.fg("accent", "Your answer"), width);
 				lines.push(...editor.render(width).map((line) => truncateToWidth(line, width)));
-				lines.push(truncateToWidth(theme.fg("dim", "Enter submit • Esc cancel"), width));
+				lines.push(truncateToWidth(scopeFooter("Enter submit • Esc cancel", scopeState, theme, false), width));
 				lines.push(truncateToWidth(theme.fg("accent", "╰" + "─".repeat(Math.max(0, width - 1))), width));
 				return lines;
 			},
@@ -75,6 +100,7 @@ export async function askChoice(
 	options: AskOption[],
 	mode: "single-select" | "multi-select",
 	signal?: AbortSignal,
+	scopeState?: ScopeState,
 ): Promise<AskAnswer[] | null> {
 	const single = mode === "single-select";
 	// Single-select words the custom row as feedback: its text can add to one
@@ -181,6 +207,11 @@ export async function askChoice(
 				}
 				editor.handleInput(data);
 				refresh();
+				return;
+			}
+
+			if (scopeState && matchesKey(data, Key.f1)) {
+				toggleScope(scopeState, refresh);
 				return;
 			}
 
@@ -301,14 +332,14 @@ export async function askChoice(
 				lines.push("");
 				addWrapped(lines, theme.fg("accent", "Your answer"), width);
 				lines.push(...editor.render(width).map((line) => truncateToWidth(line, width)));
-				add(theme.fg("dim", "Enter save • Esc go back"));
+				add(scopeFooter("Enter save • Esc go back", scopeState, theme, true));
 			} else {
 				lines.push("");
 				if (selected.size === 0) {
 					add(theme.fg("warning", " Select at least one answer before submitting."));
 				}
-				const action = single ? "select" : "toggle";
-				add(theme.fg("dim", ` ↑↓ navigate • 1-9/${theme.bold("SPACE")} ${action} • Enter Submit/Other • Esc cancel`));
+				const hint = `↑↓ navigate • 1-9/${theme.bold("SPACE")} • ↵ Submit/Other • Esc cancel`;
+				add(scopeFooter(hint, scopeState, theme, true));
 			}
 
 			add(theme.fg("accent", "╰" + "─".repeat(Math.max(0, width - 1))));

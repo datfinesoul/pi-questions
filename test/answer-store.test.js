@@ -262,7 +262,10 @@ test("the extension records only when the store is on and trusted", async () => 
       sessionManager: { getSessionId: () => "session-on" },
     });
     const pending = tool.execute("on", { question: "On?", details: "Record me." }, undefined, undefined, ctx);
-    await tick();
+    for (let i = 0; i < 100 && !ctx.component; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    assert.match(ctx.component.render(80).join("\n"), /🏠\[F1\] Enter submit/);
     ctx.component.handleInput("ready");
     ctx.component.handleInput("enter");
     const onResult = await pending;
@@ -321,6 +324,82 @@ test("the extension records only when the store is on and trusted", async () => 
       ui: { notify() {}, setStatus() {} },
     });
     assert.equal(getActiveTools().includes("question_history"), false);
+  } finally {
+    restore();
+  }
+});
+
+test("F1 switches the dialog scope and records the selected scope", async () => {
+  const dataRoot = await tempDir("pi-questions-data-");
+  const restore = await setDataRoot(dataRoot);
+  try {
+    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
+    const canonical = await realpath(cwd);
+    const root = join(dataRoot, "pi-questions");
+    const { tool } = await loadExtension();
+
+    const choiceCtx = Object.assign(ui(), {
+      cwd,
+      isProjectTrusted: () => true,
+      sessionManager: { getSessionId: () => "session-choice" },
+    });
+    const choice = tool.execute("choice", {
+      question: "Toggle?",
+      options: [{ label: "A", value: "a" }],
+    }, undefined, undefined, choiceCtx);
+    for (let i = 0; i < 100 && !choiceCtx.component; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    let rendered = choiceCtx.component.render(80).join("\n");
+    assert.match(rendered, /🏠\[F1\]/);
+    assert.doesNotMatch(rendered, /👤/);
+    choiceCtx.component.handleInput("f1");
+    rendered = choiceCtx.component.render(80).join("\n");
+    assert.match(rendered, /👤\[F1\]/);
+    assert.doesNotMatch(rendered, /🏠/);
+    choiceCtx.component.handleInput("f1");
+    assert.match(choiceCtx.component.render(80).join("\n"), /🏠\[F1\]/);
+    choiceCtx.component.handleInput("f1");
+    choiceCtx.component.handleInput("1");
+    choiceCtx.component.handleInput("ctrl+enter");
+    const choiceResult = await choice;
+    assert.equal(choiceResult.details.status, "answered");
+    assert.equal((await readRawRecords(root, canonical, "project")).records.length, 0);
+    const userRecords = (await readRawRecords(root, canonical, "user")).records;
+    assert.equal(userRecords.length, 1);
+    assert.equal(userRecords[0].scope, "user");
+    assert.equal(userRecords[0].answers[0].value, "a");
+
+    const textCtx = Object.assign(ui(), {
+      cwd,
+      isProjectTrusted: () => true,
+      sessionManager: { getSessionId: () => "session-text" },
+    });
+    const textQuestion = tool.execute("text", { question: "Text?" }, undefined, undefined, textCtx);
+    for (let i = 0; i < 100 && !textCtx.component; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    assert.match(textCtx.component.render(80).join("\n"), /🏠\[F1\]/);
+    textCtx.component.handleInput("f1");
+    assert.match(textCtx.component.render(80).join("\n"), /👤\[F1\]/);
+    textCtx.component.handleInput("`answer`");
+    textCtx.component.handleInput("enter");
+    const textResult = await textQuestion;
+    assert.equal(textResult.details.answers[0].value, "`answer`");
+    const textUser = (await readRawRecords(root, canonical, "user")).records;
+    assert.equal(textUser.length, 2);
+    assert.equal(textUser[1].scope, "user");
+    assert.equal(textUser[1].answers[0].value, "`answer`");
+
+    const offCtx = Object.assign(ui(), {
+      cwd: await tempDir("pi-questions-off-"),
+      isProjectTrusted: () => true,
+      sessionManager: { getSessionId: () => "session-off" },
+    });
+    const offQuestion = tool.execute("offtext", { question: "Off?" }, undefined, undefined, offCtx);
+    for (let i = 0; i < 100 && !offCtx.component; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    assert.doesNotMatch(offCtx.component.render(80).join("\n"), /\[F1\]/);
+    offCtx.component.handleInput("`");
+    offCtx.component.handleInput("enter");
+    const offResult = await offQuestion;
+    assert.equal(offResult.details.answers[0].value, "`");
+    assert.equal(existsSync(root), true);
   } finally {
     restore();
   }

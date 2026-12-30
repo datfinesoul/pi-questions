@@ -11,7 +11,7 @@ All notable changes to this project are documented in this file. The format foll
 - Add an opt-in answer store under the user data directory. It records answered, cancelled, and unavailable question results in append-only JSONL logs for project and user scopes.
 - Add the read-only `question_history` model tool for compact summaries, filtered queries, and full record lookup.
 - Add the human `/questions` command for status, raw and curated browsing, promotion, corrections, and Markdown or JSON export.
-- Add the optional `scope` argument to `ask_user_question` to record a result in the project or user store.
+- Add the optional `scope` argument to `ask_user_question` to record a result in the project or user store. Show a project or user store icon and an F1 hint in the dialog footer while the store is on. Press F1 in the dialog to switch scope before submitting.
 
 ## [0.9.0] - 2026-12-03
 
