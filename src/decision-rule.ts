@@ -11,7 +11,8 @@ export const CONFIG_DIR = ".pi";
 export const CONFIG_NAME = "questions.json";
 
 export type DecisionRule = "on" | "recover" | "off";
-export type Settings = { decisionRule?: DecisionRule };
+export type AnswerStore = "off" | "on";
+export type Settings = { decisionRule?: DecisionRule; answerStore?: AnswerStore };
 export type UpsertAction = "created" | "appended" | "replaced" | "unchanged" | "invalid";
 
 export const CONFIRMATION_GUIDELINES = [
@@ -45,22 +46,27 @@ export function buildRuleBlock(): string {
   return RULE_LINES.join("\n");
 }
 
-export function hasRuleBlock(text: string): boolean {
-  return text.includes(RULE_START) && text.includes(RULE_END);
+function countMarker(text: string, marker: string): number {
+  return text.split(marker).length - 1;
 }
 
-export function hasPartialRuleBlock(text: string): boolean {
-  const start = text.includes(RULE_START);
-  const end = text.includes(RULE_END);
-  return start !== end;
+export function hasRuleBlock(text: string): boolean {
+  if (countMarker(text, RULE_START) !== 1 || countMarker(text, RULE_END) !== 1) return false;
+  return text.indexOf(RULE_START) < text.indexOf(RULE_END);
+}
+
+// Any marker that does not form exactly one ordered pair is damaged:
+// a missing partner, a reversed pair, or duplicated markers.
+export function hasDamagedRuleBlock(text: string): boolean {
+  return (text.includes(RULE_START) || text.includes(RULE_END)) && !hasRuleBlock(text);
 }
 
 // Replace only the marked block. Append it when the file has no markers.
-// Return the input unchanged when one marker is missing, so a damaged file is
+// Return the input unchanged when markers are damaged, so a damaged file is
 // never rewritten.
 export function upsertRuleBlock(text: string): { content: string; action: UpsertAction } {
   const current = typeof text === "string" ? text : "";
-  if (hasPartialRuleBlock(current)) {
+  if (hasDamagedRuleBlock(current)) {
     return { content: current, action: "invalid" };
   }
   if (hasRuleBlock(current)) {
@@ -80,6 +86,10 @@ export function parseDecisionRule(value: unknown): DecisionRule | undefined {
   return value === "on" || value === "recover" || value === "off" ? value : undefined;
 }
 
+export function parseAnswerStore(value: unknown): AnswerStore | undefined {
+  return value === "on" || value === "off" ? value : undefined;
+}
+
 export function parseConfig(text: string | null): { settings: Settings; raw: Record<string, unknown>; error?: string } {
   if (typeof text !== "string" || text.trim().length === 0) {
     return { settings: {}, raw: {} };
@@ -95,16 +105,24 @@ export function parseConfig(text: string | null): { settings: Settings; raw: Rec
   }
   const raw = parsed as Record<string, unknown>;
   const settings: Settings = {};
-  let error: string | undefined;
+  const errors: string[] = [];
   if (raw.decisionRule !== undefined) {
     const decisionRule = parseDecisionRule(raw.decisionRule);
     if (decisionRule) {
       settings.decisionRule = decisionRule;
     } else {
-      error = 'decisionRule must be "on", "recover", or "off"';
+      errors.push('decisionRule must be "on", "recover", or "off"');
     }
   }
-  return error ? { settings, raw, error } : { settings, raw };
+  if (raw.answerStore !== undefined) {
+    const answerStore = parseAnswerStore(raw.answerStore);
+    if (answerStore) {
+      settings.answerStore = answerStore;
+    } else {
+      errors.push('answerStore must be "off" or "on"');
+    }
+  }
+  return errors.length ? { settings, raw, error: errors.join(" and ") } : { settings, raw };
 }
 
 export function configPath(cwd: string): string {
@@ -130,18 +148,36 @@ export async function readConfig(cwd: string): Promise<{
   error?: string;
   path: string;
   exists: boolean;
+  structuralError: boolean;
 }> {
   const path = configPath(cwd);
   const text = await readTextFile(path);
   const parsed = parseConfig(text);
-  return { ...parsed, path, exists: text !== null };
+  return { ...parsed, path, exists: text !== null, structuralError: Boolean(parsed.error) && isStructurallyInvalidConfig(text) };
+}
+
+function isStructurallyInvalidConfig(text: string | null): boolean {
+  if (typeof text !== "string" || text.trim().length === 0) return false;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return !parsed || typeof parsed !== "object" || Array.isArray(parsed);
+  } catch {
+    return true;
+  }
 }
 
 // Keep unknown keys so another feature or a newer version can share the file.
+// Refuse to overwrite a file that is not a JSON object: an unparseable file
+// may hold keys the user still needs, and replacing it would discard them.
+// A valid object with an invalid field value is safe to rewrite, because
+// parseConfig keeps its raw keys.
 export async function writeConfig(cwd: string, patch: Settings): Promise<string> {
   const path = configPath(cwd);
   const text = await readTextFile(path);
-  const { raw } = parseConfig(text);
+  const { raw, error } = parseConfig(text);
+  if (error && isStructurallyInvalidConfig(text)) {
+    throw new Error(`${path}: ${error}. Refusing to overwrite it; fix or delete it first.`);
+  }
   const next = { ...raw, ...patch };
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${JSON.stringify(next, null, 2)}\n`, "utf8");

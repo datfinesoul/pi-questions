@@ -25,6 +25,32 @@ export function announcesQuestion(text: string): boolean {
   return open >= 0 && lines.at(-1) === CLOSE && open < lines.length - 2;
 }
 
+// Extract the inner text of a complete context frame. Fenced examples and
+// blockquoted lines never count as markers, matching announcesQuestion.
+export function extractFramedContext(text: string): string | undefined {
+  let fence: { character: string; length: number } | undefined;
+  const rawLines = text.split(/\r?\n/);
+  const cleaned: (string | null)[] = [];
+  for (const raw of rawLines) {
+    const line = raw.trim();
+    const marker = line.match(/^(`{3,}|~{3,})/);
+    if (marker) {
+      if (!fence) fence = { character: marker[1][0], length: marker[1].length };
+      else if (marker[1][0] === fence.character && marker[1].length >= fence.length && line.slice(marker[1].length).trim() === "") fence = undefined;
+      cleaned.push(null);
+      continue;
+    }
+    if (fence || line.startsWith(">")) { cleaned.push(null); continue; }
+    cleaned.push(line.replace(/^\*\*(.*?)\*\*$/, "$1"));
+  }
+  const open = cleaned.lastIndexOf(OPEN);
+  if (open < 0) return undefined;
+  const close = cleaned.findIndex((line, index) => index > open + 1 && line === CLOSE);
+  if (close < 0) return undefined;
+  const inner = rawLines.slice(open + 1, close).join("\n").trim();
+  return inner || undefined;
+}
+
 export function registerQuestionRecovery(pi: ExtensionAPI) {
   let enabled = false;
   let pending = false;

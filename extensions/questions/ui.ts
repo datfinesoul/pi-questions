@@ -301,14 +301,13 @@ export async function askChoice(
 				lines.push("");
 				addWrapped(lines, theme.fg("accent", "Your answer"), width);
 				lines.push(...editor.render(width).map((line) => truncateToWidth(line, width)));
-				add(theme.fg("dim", "Enter save • Esc go back"));
+				add(theme.fg("dim", " Enter save • Esc go back"));
 			} else {
 				lines.push("");
 				if (selected.size === 0) {
 					add(theme.fg("warning", " Select at least one answer before submitting."));
 				}
-				const action = single ? "select" : "toggle";
-				add(theme.fg("dim", ` ↑↓ navigate • 1-9/${theme.bold("SPACE")} ${action} • Enter Submit/Other • Esc cancel`));
+				add(theme.fg("dim", ` ↑↓ navigate • 1-9/${theme.bold("SPACE")} • ↵ Submit/Other • Esc cancel`));
 			}
 
 			add(theme.fg("accent", "╰" + "─".repeat(Math.max(0, width - 1))));

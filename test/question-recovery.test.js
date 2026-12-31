@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadExtension, loadRuntime } from './helpers/extension.js';
 
-const { announcesQuestion } = await loadRuntime('../src/question-recovery.ts');
+const { announcesQuestion, extractFramedContext } = await loadRuntime('../src/question-recovery.ts');
 // Synthetic fixture based on the reported sequence. No private session data.
 const frame = '**╭─ ◇ Context for the next question**\n\nThe destination determines the next step.\n\n**╰─ Your choice follows below ↓**';
 const text = value => ({ type: 'text', text: value });
@@ -38,6 +38,15 @@ test('only trailing unquoted context frames announce a question', () => {
   for (const value of ['I will ask now.', `\`\`\`markdown\n${frame}\n\`\`\``, frame.split('\n').map(line => `> ${line}`).join('\n'), `"${frame}"`, `${frame}\nThis was an example.`, '**╭─ ◇ Context for the next question**']) {
     assert.equal(announcesQuestion(value), false, value);
   }
+});
+
+test('extractFramedContext returns the plain inner text of a complete frame', () => {
+  assert.equal(extractFramedContext(frame), 'The destination determines the next step.');
+  assert.equal(extractFramedContext(`Intro.\n\n${frame}\n\nAfter.`), 'The destination determines the next step.');
+  assert.equal(extractFramedContext('**╭─ ◇ Context for the next question**\n\nNever closed.'), undefined);
+  assert.equal(extractFramedContext('```markdown\n' + frame + '\n```'), undefined);
+  assert.equal(extractFramedContext(frame.split('\n').map(line => `> ${line}`).join('\n')), undefined);
+  assert.equal(extractFramedContext('plain text'), undefined);
 });
 
 test('unmatched announcement gets one correction; promise-only recovery cannot loop', async () => {

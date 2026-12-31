@@ -6,41 +6,47 @@ import type { AskUserQuestionMode, AskUserQuestionResultDetails } from "./types.
 import { askText, askChoice } from "./ui.ts";
 import { normalizeOptions, getOtherLabel, cancelledResult, unavailableResult, buildResult, withUILock } from "../../src/questions.ts";
 import { CONTEXT_FRAME_GUIDELINE, CONFIRMATION_GUIDELINES, installRuleBlock, readConfig, writeConfig } from "../../src/decision-rule.ts";
-
-import { offerDecisionRule } from "../../src/startup-offer.ts";
-import { registerQuestionRecovery } from "../../src/question-recovery.ts";
+import { recordQuestionResult, resolveStoreState } from "../../src/answer-store.ts";
+import { registerQuestionHistory, syncQuestionHistoryTool } from "./history.ts";
+import { runQuestionsCommand } from "./command.ts";
+import { offerDecisionRule, offerAnswerStore } from "../../src/startup-offer.ts";
+import { registerQuestionRecovery, extractFramedContext } from "../../src/question-recovery.ts";
 import type { DecisionRule } from "../../src/decision-rule.ts";
 const STATUS_KEY = "pi-questions";
 const RELOAD_STATUS = "Run /reload to load the decision rule";
 
 function reportInvalidBlock(ctx: ExtensionContext, path: string) {
 	ctx.ui.notify(
-		`pi-questions: ${path} has one decision-rule marker but not the other. Fix the markers and run /reload.`,
+		`pi-questions: ${path} has damaged decision-rule markers. Fix the markers and run /reload.`,
 		"warning",
 	);
 }
 
-async function applyDecisionRule(ctx: ExtensionContext, announceUnchanged: boolean, decision: DecisionRule) {
+async function applyDecisionRule(ctx: ExtensionContext, announceUnchanged: boolean, decision: DecisionRule): Promise<boolean> {
 	const result = await installRuleBlock(ctx.cwd);
 	if (result.action === "invalid") {
 		reportInvalidBlock(ctx, result.path);
-		return;
+		return false;
 	}
 	await writeConfig(ctx.cwd, { decisionRule: decision });
 	if (result.action === "unchanged") {
 		if (announceUnchanged) {
 			ctx.ui.notify(`The decision rule is already in ${result.path}. No reload is needed.`, "info");
 		}
-		return;
+		return true;
 	}
 	const verb = result.action === "replaced" ? "updated in" : "added to";
 	ctx.ui.notify(`Decision rule ${verb} ${result.path}. Run /reload to load it.`, "info");
 	// Pi replaces the last chat status line with its own reload message, so keep
 	// the hint in the footer until the next session start clears it.
 	ctx.ui.setStatus?.(STATUS_KEY, RELOAD_STATUS);
+	return true;
 }
 
-// Offer the rule once per project, then keep the extension-owned block current.
+// Offer each unset decision once per project, then keep the owned block
+// current. Fields already set in the config file are never offered again.
+// Escape on an offer, or damaged rule markers, defers later offers that
+// session but records nothing for the escaped field.
 async function reconcileDecisionRule(ctx: ExtensionContext) {
 	if (!ctx.hasUI || ctx.mode !== "tui") return;
 	if (typeof ctx.isProjectTrusted === "function" && ctx.isProjectTrusted() === false) return;
@@ -52,27 +58,42 @@ async function reconcileDecisionRule(ctx: ExtensionContext) {
 	if (config.error) {
 		ctx.ui.notify(`pi-questions: ${config.error}. Fix or delete ${config.path}.`, "warning");
 	}
+	// A structurally invalid file can never record a decision, so offering or
+	// installing the rule would repeat every session and change AGENTS.md
+	// without a record. Field-value errors in a valid object still offer.
+	if (config.structuralError) return;
 
 	const state = config.settings.decisionRule;
-	if (state === "off") return;
+	let deferStoreOffer = false;
 
 	if (state === "on" || state === "recover") {
 		await applyDecisionRule(ctx, false, state);
-		return;
+	} else if (state !== "off") {
+
+		// The configuration file is the only record of the decision. A rule block that
+		// is already in the file means an accept writes nothing, not that the offer is
+		// skipped.
+		// The choice dialog distinguishes Escape from No. Only an explicit answer
+		// is saved.
+		const choice = await withUILock(() => offerDecisionRule(ctx));
+		if (choice !== "Yes" && choice !== "Yes, with one retry" && choice !== "No") {
+			deferStoreOffer = true;
+		} else if (choice === "No") {
+			await writeConfig(ctx.cwd, { decisionRule: "off" });
+		} else if (!await applyDecisionRule(ctx, true, choice === "Yes, with one retry" ? "recover" : "on")) {
+			deferStoreOffer = true;
+		}
 	}
 
-	// The configuration file is the only record of the decision. A rule block that
-	// is already in the file means an accept writes nothing, not that the offer is
-	// skipped.
-	// The choice dialog distinguishes Escape from No. Only an explicit answer
-	// is saved.
-	const choice = await withUILock(() => offerDecisionRule(ctx));
-	if (choice !== "Yes" && choice !== "Yes, with one retry" && choice !== "No") return;
-	if (choice === "No") {
-		await writeConfig(ctx.cwd, { decisionRule: "off" });
-		return;
+	if (!deferStoreOffer && config.settings.answerStore === undefined) {
+		const storeChoice = await withUILock(() => offerAnswerStore(ctx));
+		if (storeChoice === "Yes") {
+			await writeConfig(ctx.cwd, { answerStore: "on" });
+			ctx.ui.notify("Answer store is on for this project. The /questions browser and question_history tool are available now.", "info");
+		} else if (storeChoice === "No") {
+			await writeConfig(ctx.cwd, { answerStore: "off" });
+		}
 	}
-	await applyDecisionRule(ctx, true, choice === "Yes, with one retry" ? "recover" : "on");
 }
 
 const OptionSchema = Type.Object({
@@ -89,6 +110,49 @@ const OptionSchema = Type.Object({
 		description: "Optional explanation of the main benefit or trade-off. Use one short sentence. Omit it when the label is clear.",
 	})),
 });
+
+// The framed context message is ordinary assistant chat text before the
+// tool call, not a tool argument. Capture it from the nearest assistant
+// message on the current branch so the store can show it in previews.
+// Older assistant messages never count: their context belongs to old calls.
+function captureContextMessage(ctx: any): string | undefined {
+	try {
+		const branch = typeof ctx.sessionManager?.getBranch === "function" ? ctx.sessionManager.getBranch() : undefined;
+		if (!Array.isArray(branch)) return undefined;
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const entry = branch[i];
+			if (entry?.type !== "message" || entry.message?.role !== "assistant") continue;
+			const content = Array.isArray(entry.message.content) ? entry.message.content : [];
+			const text = content.filter((block: any) => block?.type === "text").map((block: any) => block.text).join("\n");
+			return extractFramedContext(text);
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
+}
+
+async function recordResult(ctx: any, params: any, result: any, contextMessage?: string) {
+	if (result?.details?.status !== "answered") return result;
+	try {
+		const state = await resolveStoreState(ctx);
+		if (!state.enabled || !state.projectPath || !result?.details) return result;
+		const sessionId = typeof ctx.sessionManager?.getSessionId === "function"
+			? ctx.sessionManager.getSessionId()
+			: ctx.sessionId ?? null;
+		await recordQuestionResult({
+			root: state.root,
+			projectPath: state.projectPath,
+			details: result.details,
+			options: normalizeOptions(params.options),
+			sessionId,
+			contextMessage,
+		});
+	} catch (error) {
+		ctx.ui?.notify?.(`pi-questions: answer store failed: ${(error as Error).message}`, "warning");
+	}
+	return result;
+}
 
 const AskUserQuestionParams = Type.Object({
 	question: Type.String({
@@ -117,6 +181,15 @@ import { registerConfigurationGuidance } from "../../src/configuration-guidance.
 export default function askUserQuestion(pi: ExtensionAPI) {
   registerConfigurationGuidance(pi, import.meta.url);
   registerQuestionRecovery(pi);
+  registerQuestionHistory(pi);
+  pi.registerCommand("questions", {
+    description: "Browse saved question answers",
+    getArgumentCompletions(prefix: string) {
+      const choices = ["status"];
+      return choices.filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
+    },
+    handler: (args, ctx) => runQuestionsCommand(args, ctx),
+  });
 	pi.registerTool({
 		name: "ask_user_question",
 		label: "ask_user_question",
@@ -153,36 +226,36 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 		exposure: "model-only",
 
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const contextMessage = captureContextMessage(ctx);
 			const options = normalizeOptions(params.options);
 			const context = params.details?.trim() || undefined;
 			const mode: AskUserQuestionMode = options.length === 0 ? "text" : params.multiSelect ? "multi-select" : "single-select";
-
 			if (signal?.aborted) {
-				return cancelledResult(params.question, mode, context);
+				return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 			}
 
 			if (!ctx.hasUI || ctx.mode !== "tui") {
-				return unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context);
+				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context), contextMessage);
 			}
 
 			return withUILock(async () => {
 				// Calls can be aborted while another tool holds the shared UI lock.
-				if (signal?.aborted) return cancelledResult(params.question, mode, context);
+				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 				if (mode === "text") {
 					const answer = await askText(ctx, params.question, context, signal);
 					if (answer === undefined) {
-						return cancelledResult(params.question, mode, context);
+						return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 					}
-					return buildResult(params.question, context, mode, [
+					return recordResult(ctx, params, buildResult(params.question, context, mode, [
 						{ type: "text", label: answer.trim(), value: answer.trim() },
-					]);
+					]), contextMessage);
 				}
 
 				const answers = await askChoice(ctx, params.question, context, options, mode, signal);
 				if (!answers) {
-					return cancelledResult(params.question, mode, context);
+					return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 				}
-				return buildResult(params.question, context, mode, answers);
+				return recordResult(ctx, params, buildResult(params.question, context, mode, answers), contextMessage);
 			});
 		},
 
@@ -230,10 +303,17 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		// Offers run first so accepting the answer store during startup
+		// activates question_history in this same session.
 		try {
 			await reconcileDecisionRule(ctx);
 		} catch (error) {
 			ctx.ui.notify(`pi-questions: decision-rule setup failed: ${(error as Error).message}`, "error");
+		}
+		try {
+			await syncQuestionHistoryTool(pi, ctx);
+		} catch (error) {
+			ctx.ui.notify(`pi-questions: answer-store setup failed: ${(error as Error).message}`, "error");
 		}
 	});
 }

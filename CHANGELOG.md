@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
+### Added
+
+- Add an opt-in answer store in the user data directory. It records answered question results in an append-only JSONL log for the project, with the framed context message when the model sends one. Cancelled and unavailable results are not recorded.
+- Add the read-only `question_history` tool, available while the store is on, for summaries, filtered queries, offset paging, and full record lookup. The tool hides deleted records.
+- Add the `/questions` command to browse and delete saved answers. The browser searches as you type, shows the full question, answer, and captured context when present, and asks for confirmation before it hides a record.
+- Add a startup offer to turn on the answer store. It selects No first and takes effect in the startup session.
+
+### Changed
+
+- Startup setup asks about each unset or invalid configuration field and skips each set field. Escape on the decision offer ends offers for that session.
+- Treat a decision-rule block as damaged unless the markers form exactly one ordered pair. A damaged block stays unchanged, and the extension reports the markers.
+
+### Fixed
+
+- Do not overwrite a configuration file that is not a valid JSON object. Fix or delete the file first.
+- Offer nothing and install no rule block while the configuration file is not a valid JSON object.
+
 ## [0.9.0] - 2026-12-03
 
 ### Added
