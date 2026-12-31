@@ -8,23 +8,21 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- Add an opt-in answer store under the user data directory. It records answered, cancelled, and unavailable question results in append-only JSONL logs for project and user scopes.
-- Add the read-only `question_history` model tool for compact summaries, filtered queries, and full record lookup.
-- Add the human `/questions` command for status, raw and curated browsing, promotion, deletion, and Markdown or JSON export.
-- Add the optional `scope` argument to `ask_user_question` to record a result in the project or user store. Show a project or user store icon and an F1 hint in the dialog footer while the store is on. Press F1 in the dialog to switch scope before submitting.
+- Add an opt-in answer store in the user data directory. It records question results in append-only JSONL logs for project and user scopes, with the framed context message when the model sends one.
+- Add the read-only `question_history` tool, available while the store is on, for summaries, filtered queries, and full record lookup.
+- Add the `/questions` command to browse and curate saved answers, delete records, and export curated decisions as Markdown or JSON. The browser searches as you type and previews the full question, answer, and captured context when present.
+- Add the optional `scope` argument to `ask_user_question`, with a store icon and F1 hint in the dialog footer while the store is on. F1 switches scope before submitting.
+- Add a startup offer to turn on the answer store. It selects No first and takes effect in the startup session.
 
 ### Changed
 
-- Replace the nested `/questions` menus with one browser. Tab switches between raw records and curated decisions. Right arrow and Enter open a preview with the full question and answer. The key `c` toggles curation. The keys `d` and `e` delete and export. Deletion appends a marker that hides the record in the browser, history, status counts, and exports. The `/` key searches records as you type. The browser lists answered records only. A `◆` icon marks an already promoted raw record. F1 switches between project and user answers. New records capture the framed context message text plainly. Previews show it above the question when present. Startup offers ask about each unset config field only. The answer-store offer can turn the store on in the startup session.
+- Startup setup asks about each unset or invalid configuration field and skips each set field. Escape on the decision offer ends offers for that session.
+- Treat a decision-rule block as damaged unless the markers form exactly one ordered pair. A damaged block stays unchanged, and the extension reports the markers.
 
 ### Fixed
 
-- Keep `/questions` browser lines within the terminal width. Long answers, search text, and narrow layouts no longer overflow the TUI.
-- Return to the curated list after removing curation from a curated preview. The browser no longer keeps a removed decision in the preview.
-- Treat reversed or duplicated decision-rule markers as damaged. The extension now leaves such a file unchanged and reports the damaged markers.
-- Refuse to overwrite a configuration file that is not a valid JSON object. The extension keeps the file unchanged so the user can fix or delete it.
-- Do not offer startup setup or install the rule block while the configuration file is not a valid JSON object. Startup setup now writes nothing in that state.
-- Switch the answer store scope with F1 while editing custom answer text in a choice dialog. The footer hint now works in the editor as well.
+- Do not overwrite a configuration file that is not a valid JSON object. Fix or delete the file first.
+- Offer nothing and install no rule block while the configuration file is not a valid JSON object.
 
 ## [0.9.0] - 2026-12-03
 

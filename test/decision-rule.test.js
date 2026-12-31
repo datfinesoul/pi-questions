@@ -52,7 +52,11 @@ function host(cwd, overrides = {}) {
     const index = choices.indexOf(choice);
     if (index < 0) component.handleInput('escape');
     else {
-      for (let i = 0; i < index; i++) component.handleInput('down');
+      // Start from the row the dialog marks. The answer-store offer starts on No.
+      const marked = component.render(80).find(line => line.includes('❯'))?.trim().replace(/^❯\s*/, '');
+      const startIndex = Math.max(0, choices.indexOf(marked));
+      for (let i = startIndex; i < index; i++) component.handleInput('down');
+      for (let i = startIndex; i > index; i--) component.handleInput('up');
       component.handleInput('enter');
     }
     return answer;
@@ -224,6 +228,20 @@ test("dismissing the offer records nothing and asks again next session", async (
   // Escape deferred both offers, so next session shows both again.
   assert.equal(again.prompts.length, 2);
   assert.deepEqual(await readConfigFile(cwd), { decisionRule: "on", answerStore: "on" });
+});
+
+test("escaping the answer-store offer records nothing and offers again next session", async () => {
+  const cwd = await project({ ".pi/questions.json": '{"decisionRule":"off"}' });
+  await start(host(cwd, { ui: { notify: () => {}, setStatus: () => {}, select: async () => undefined } }));
+
+  // Escape writes nothing, so the store stays off for that session and unset.
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "off" });
+
+  const again = host(cwd);
+  await start(again);
+  assert.equal(again.prompts.length, 1);
+  assert.equal(again.prompts[0].title, STORE_OFFER_TITLE);
+  assert.deepEqual(await readConfigFile(cwd), { decisionRule: "off", answerStore: "on" });
 });
 
 test("declining leaves an existing block in place", async () => {

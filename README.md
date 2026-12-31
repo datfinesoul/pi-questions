@@ -99,7 +99,7 @@ Any other value is invalid. The extension reports it with a warning, then offers
 
 ### Accept or decline the rule
 
-The first eligible interactive session asks about each field that the config does not set. It asks **Set up decision questions for this project?** for `decisionRule`. It asks **Turn on the answer store for this project?** for `answerStore`. A set field never appears again. Escape on the decision offer ends offers for that session and records nothing. The offers arrive before a model turn, so the model does not ask them.
+The first eligible interactive session asks about each field that the config does not set. It asks **Set up decision questions for this project?** for `decisionRule`. It asks **Turn on the answer store for this project?** for `answerStore`. A set field never appears again. Escape on either offer ends offers for that session and records nothing. The answer-store offer selects No first. The offers arrive before a model turn, so the model does not ask them.
 
 > Adds decision-question guidance to `AGENTS.md`.
 >
@@ -132,7 +132,7 @@ Delete the file to make the extension offer the rule again.
 
 ### Answer store
 
-The answer store is off by default. The startup offer can turn it on when `answerStore` is not set. You can also set `answerStore` to `"on"` in `.pi/questions.json` and run `/reload` to enable it. Accepting the startup offer takes effect in that session.
+The answer store is off by default. The startup offer selects No first, so Enter alone leaves the store off. The startup offer can turn it on when `answerStore` is not set. You can also set `answerStore` to `"on"` in `.pi/questions.json` and run `/reload` to enable it. Accepting the startup offer takes effect in that session.
 
 ```json
 {

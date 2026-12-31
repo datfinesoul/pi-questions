@@ -27,7 +27,7 @@ test('every preview includes context and choice previews include option descript
   assert.equal(result.status, 0, result.stderr);
   const storeOffer = result.stdout.split('STORE-OFFER\n')[1].split('TEXT\n')[0];
   assert.match(storeOffer, /Turn on the answer store for this project\?/);
-  assert.match(storeOffer, /❯ Yes\n {2}No/);
+  assert.match(storeOffer, / {2}Yes\n❯ No/);
   const text = result.stdout.split('TEXT\n')[1].split('SINGLE-SELECT\n')[0];
   const single = result.stdout.split('SINGLE-SELECT\n')[1].split('MULTI-SELECT\n')[0];
   const multi = result.stdout.split('MULTI-SELECT\n')[1].split('BROWSER\n')[0];

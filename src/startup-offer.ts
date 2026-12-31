@@ -21,11 +21,12 @@ interface ChoiceOffer {
   paragraphs: string[];
   choices: string[];
   hint: string;
+  initialIndex?: number;
 }
 
 // One factory serves the live startup dialogs and development previews.
 function createChoiceOffer(tui: any, theme: any, keybindings: any, done: (choice: string | undefined) => void, offer: ChoiceOffer) {
-  let index = 0;
+  let index = Math.min(Math.max(offer.initialIndex ?? 0, 0), offer.choices.length - 1);
   const matches = (data: string, action: string, fallback: string) =>
     typeof keybindings.matches === "function" ? keybindings.matches(data, action) : matchesKey(data, fallback);
   return {
@@ -75,6 +76,9 @@ export function createAnswerStoreOffer(tui: any, theme: any, keybindings: any, d
     paragraphs: STORE_OFFER_PARAGRAPHS,
     choices: STORE_OFFER_CHOICES,
     hint: STORE_OFFER_HINT,
+    // The store is off by default, so No starts selected. Escape records
+    // nothing and leaves the store off for the session.
+    initialIndex: 1,
   });
 }
 

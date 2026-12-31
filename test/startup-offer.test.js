@@ -37,10 +37,18 @@ test('answer-store offer keeps its wording and two simple choices', () => {
   const component = createAnswerStoreOffer({ requestRender() {} }, { fg: (_color, text) => text, bold: text => text },
     { matches: (data, action) => data === action }, value => { answer = value; });
   assert.match(component.render(80).join('\n'), /Turn on the answer store/);
-  component.handleInput('tui.select.down');
+  // No starts selected, so Enter alone declines. Down stays on No.
+  assert.match(component.render(80).join('\n'), / {2}Yes\n❯ No/);
+  component.handleInput('tui.select.confirm');
+  assert.equal(answer, 'No');
   component.handleInput('tui.select.down');
   component.handleInput('tui.select.confirm');
   assert.equal(answer, 'No');
+  component.handleInput('tui.select.up');
+  component.handleInput('tui.select.confirm');
+  assert.equal(answer, 'Yes');
+  component.handleInput('tui.select.cancel');
+  assert.equal(answer, undefined);
 });
 
 test('PR template requires fresh startup and all three question previews', async () => {
