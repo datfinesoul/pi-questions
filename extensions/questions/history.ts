@@ -2,7 +2,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
   normalizeScope,
-  normalizeSource,
   queryHistory,
   resolveStoreState,
 } from "../../src/answer-store.ts";
@@ -13,31 +12,27 @@ const HistoryParams = Type.Object({
   scope: Type.Optional(Type.String({
     description: 'Use "project" for answers in this project or "user" for answers shared across projects. Default "project".',
   })),
-  source: Type.Optional(Type.String({
-    description: 'Use "curated" for promoted decisions or "raw" for all recorded results. Default "curated".',
-  })),
   query: Type.Optional(Type.String({
     description: "Optional case-insensitive text filter.",
   })),
-  status: Type.Optional(Type.String({
-    description: 'Optional raw status filter: "answered", "cancelled", or "unavailable".',
+  offset: Type.Optional(Type.Number({
+    minimum: 0,
+    description: "Number of matching summaries to skip. Default 0.",
   })),
   limit: Type.Optional(Type.Number({
     minimum: 1,
     maximum: 20,
-    description: "Maximum number of summaries. Default 5.",
+    description: "Maximum number of summaries per page. Default 5.",
   })),
   recordId: Type.Optional(Type.String({
-    description: "Return full details for one curated or raw record id.",
+    description: "Return full details for one record id.",
   })),
 });
 
 function formatSummaries(entries: any[]): string {
   return entries.map((entry) => {
-    const id = entry.curatedId ?? entry.id;
-    const raw = entry.curatedId ? ` (raw ${entry.rawId})` : "";
     const answer = entry.answerText ? ` -> ${entry.answerText}` : "";
-    return `- ${id}${raw} ${entry.timestamp} [${entry.status}] ${entry.question}${answer}`;
+    return `- ${entry.id} ${entry.timestamp} [${entry.status}] ${entry.question}${answer}`;
   }).join("\n");
 }
 
@@ -45,10 +40,10 @@ export function registerQuestionHistory(pi: ExtensionAPI) {
   pi.registerTool({
     name: QUESTION_HISTORY_TOOL,
     label: QUESTION_HISTORY_TOOL,
-    description: "Read saved question answers through curated decisions or raw records. This tool is read-only and never edits project documents.",
-    promptSnippet: "Read saved question answers when the answer store is on.",
+    description: "Read saved question answers. This tool hides deleted records and never edits project documents.",
+    promptSnippet: "Read saved question answers with question_history when the answer store is on.",
     promptGuidelines: [
-      "question_history: Use this read-only tool to look up saved answers. Do not copy answers into project documents without a user request.",
+      "question_history: Use this read-only tool to find saved answers. Do not read the answer store files directly, because deleted records stay in the files. Do not copy answers into project documents without a user request.",
     ],
     parameters: HistoryParams,
     exposure: "model-only",
@@ -64,27 +59,44 @@ export function registerQuestionHistory(pi: ExtensionAPI) {
           };
         }
         const scope = normalizeScope(params.scope);
-        const source = normalizeSource(params.source);
         const result = await queryHistory({
           root: state.root,
           projectPath: state.projectPath,
           scope,
-          source,
           query: params.query,
-          status: params.status,
+          offset: params.offset,
           limit: params.limit,
           recordId: params.recordId,
         });
         const entries = result.entries;
-        let text = entries.length === 0
-          ? "No matching records."
-          : result.mode === "full"
-            ? JSON.stringify(entries, null, 2)
-            : formatSummaries(entries);
+        let text: string;
+        if (entries.length === 0) {
+          text = result.mode === "summary" && result.total > 0
+            ? `No records at this offset. Total: ${result.total}.`
+            : "No matching records.";
+        } else if (result.mode === "full") {
+          text = JSON.stringify(entries, null, 2);
+        } else {
+          text = formatSummaries(entries);
+          const start = result.offset + 1;
+          const end = result.offset + entries.length;
+          if (result.hasMore || result.offset > 0) {
+            const more = result.hasMore ? ` Call again with offset=${end} for more.` : "";
+            text += `\n\nShowing ${start}-${end} of ${result.total}.${more}`;
+          }
+        }
         if (result.invalid > 0) text += `\n\nSkipped ${result.invalid} malformed record lines.`;
         return {
           content: [{ type: "text", text }],
-          details: { scope, source, entries, invalid: result.invalid },
+          details: {
+            scope,
+            entries,
+            invalid: result.invalid,
+            total: result.total,
+            offset: result.offset,
+            limit: result.limit,
+            hasMore: result.hasMore,
+          },
         };
       } catch (error) {
         return {

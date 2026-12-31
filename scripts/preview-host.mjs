@@ -73,7 +73,6 @@ export async function loadPreviewHost(entry = process.env.PI_CODING_AGENT_ENTRY)
       },
       sessionId: 'preview-session',
     });
-    await store.promoteRecord({ root, projectPath, scope: 'project', sourceRecordId: 'preview-q2' });
   }
 
   return {

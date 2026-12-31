@@ -5,27 +5,21 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  ANSWER_STORE_VERSION,
   answerStoreRoot,
   answersPath,
   canonicalProjectPath,
-  createRawRecord,
   deleteRecord,
-  exportCurated,
   normalizeScope,
-  normalizeSource,
   projectHash,
-  promoteRecord,
   queryHistory,
-  readCuratedRecords,
+  readAnswers,
   readJsonl,
-  readRawRecords,
   recordQuestionResult,
   resolveStoreState,
-  unpromoteRecord,
-  writeExport,
 } from "../src/answer-store.ts";
 import { parseConfig } from "../src/decision-rule.ts";
-import { loadExtension, tick, ui } from "./helpers/extension.js";
+import { loadExtension, ui } from "./helpers/extension.js";
 
 async function tempDir(prefix = "pi-questions-store-") {
   return mkdtemp(join(tmpdir(), prefix));
@@ -45,6 +39,17 @@ async function projectWithConfig(config) {
   await mkdir(join(cwd, ".pi"), { recursive: true });
   await writeFile(join(cwd, ".pi", "questions.json"), JSON.stringify(config), "utf8");
   return cwd;
+}
+
+function answeredDetails(question, extra = {}) {
+  return {
+    status: "answered",
+    question,
+    context: "Pick one.",
+    mode: "single-select",
+    answers: [{ type: "option", label: "A", value: "a", index: 1 }],
+    ...extra,
+  };
 }
 
 test("answerStore configuration defaults off, accepts off and on, and rejects other values", () => {
@@ -77,28 +82,18 @@ test("project identity uses the canonical working directory", async () => {
   assert.notEqual(projectHash(canonical), projectHash(join(base, "other")));
 });
 
-test("scope and source parsing default to project and curated", () => {
+test("scope parsing defaults to project", () => {
   assert.equal(normalizeScope(undefined), "project");
   assert.equal(normalizeScope("project"), "project");
   assert.equal(normalizeScope("user"), "user");
   assert.equal(normalizeScope("nope"), "project");
-  assert.equal(normalizeSource(undefined), "curated");
-  assert.equal(normalizeSource("raw"), "raw");
-  assert.equal(normalizeSource("nope"), "curated");
 });
 
-test("raw records keep all fields and write to project and user logs", async () => {
+test("answered records keep all fields and write to project and user logs", async () => {
   const root = await tempDir("pi-questions-root-");
   const projectPath = "/canonical/project";
   const timestamp = "2026-12-29T00:00:00.000Z";
-  const details = {
-    status: "answered",
-    question: "Choose?",
-    context: "Pick one.",
-    mode: "single-select",
-    answers: [{ type: "option", label: "A", value: "a", index: 1 }],
-    message: undefined,
-  };
+  const details = answeredDetails("Choose?");
   const options = [{ label: "A", value: "a", description: "First." }];
   const projectRecord = await recordQuestionResult({
     root,
@@ -115,7 +110,7 @@ test("raw records keep all fields and write to project and user logs", async () 
   const lines = (await readFile(projectRecord.path, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(lines.length, 1);
   assert.deepEqual(lines[0], {
-    version: 1,
+    version: ANSWER_STORE_VERSION,
     id: "q_project",
     timestamp,
     sessionId: "session-1",
@@ -133,164 +128,148 @@ test("raw records keep all fields and write to project and user logs", async () 
     root,
     projectPath,
     scope: "user",
-    details: { status: "cancelled", question: "User?", mode: "text", answers: [], context: undefined, message: "User cancelled the question" },
+    details: answeredDetails("User?"),
     sessionId: null,
     timestamp,
     id: "q_user",
   });
   assert.equal(userRecord.path, join(root, "user", "answers.jsonl"));
   assert.equal(userRecord.record.scope, "user");
-  assert.equal(userRecord.record.status, "cancelled");
-  assert.equal(userRecord.record.message, "User cancelled the question");
-  assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id), ["q_project"]);
-  assert.deepEqual((await readRawRecords(root, projectPath, "user")).records.map((record) => record.id), ["q_user"]);
+  assert.deepEqual((await readAnswers(root, projectPath, "project")).records.map((record) => record.id), ["q_project"]);
+  assert.deepEqual((await readAnswers(root, projectPath, "user")).records.map((record) => record.id), ["q_user"]);
 });
 
-test("raw records cover unavailable outcomes and malformed lines are skipped", async () => {
+test("cancelled and unavailable results write no record", async () => {
+  const root = await tempDir("pi-questions-root-");
+  const projectPath = "/canonical/project";
+  const cancelled = await recordQuestionResult({
+    root,
+    projectPath,
+    scope: "project",
+    details: { status: "cancelled", question: "Cancelled?", mode: "text", answers: [], message: "User cancelled the question" },
+    id: "q_cancelled",
+  });
+  const unavailable = await recordQuestionResult({
+    root,
+    projectPath,
+    scope: "user",
+    details: { status: "unavailable", question: "Unavailable?", mode: "text", answers: [], message: "not interactive" },
+    id: "q_unavailable",
+  });
+  assert.equal(cancelled, null);
+  assert.equal(unavailable, null);
+  assert.equal(existsSync(join(root, "projects")), false);
+  assert.equal(existsSync(join(root, "user")), false);
+});
+
+test("malformed lines are skipped without stopping reads", async () => {
   const root = await tempDir("pi-questions-root-");
   const projectPath = "/canonical/project";
   const result = await recordQuestionResult({
     root,
     projectPath,
     scope: "project",
-    details: { status: "unavailable", question: "Question?", mode: "text", answers: [], context: undefined, message: "not interactive" },
-    id: "q_unavailable",
+    details: answeredDetails("Question?"),
+    id: "q_ok",
   });
-  assert.equal(result.record.status, "unavailable");
-  assert.equal(result.record.message, "not interactive");
   await writeFile(result.path, `${await readFile(result.path, "utf8")}not json\n{"broken":\n`, "utf8");
   const parsed = await readJsonl(result.path);
   assert.equal(parsed.records.length, 1);
   assert.equal(parsed.invalid, 2);
+  const answers = await readAnswers(root, projectPath, "project");
+  assert.deepEqual(answers.records.map((record) => record.id), ["q_ok"]);
+  assert.equal(answers.invalid, 2);
 });
 
-test("curation appends pointers and exports current records", async () => {
-  const root = await tempDir("pi-questions-root-");
-  const projectPath = "/canonical/project";
-  await recordQuestionResult({
-    root, projectPath, scope: "project", id: "q1", timestamp: "2026-12-29T00:00:01.000Z",
-    details: { status: "answered", question: "First question?", context: "Context one.", mode: "text", answers: [{ type: "text", label: "One", value: "One" }] },
-  });
-  await recordQuestionResult({
-    root, projectPath, scope: "project", id: "q2", timestamp: "2026-12-29T00:00:02.000Z",
-    details: { status: "answered", question: "Second question?", context: "Context two.", mode: "single-select", answers: [{ type: "option", label: "B", value: "b", index: 1 }] },
-    options: [{ label: "B", value: "b" }],
-  });
-
-  const first = await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1", timestamp: "2026-12-29T00:00:03.000Z" });
-  assert.equal(first.record.sourceRecordId, "q1");
-  assert.equal(first.record.corrects, undefined);
-  const second = await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", id: "d2", timestamp: "2026-12-29T00:00:04.000Z" });
-  assert.equal(second.record.sourceRecordId, "q2");
-  assert.equal(second.record.corrects, undefined);
-  await assert.rejects(() => promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "missing" }), /was not found/);
-
-  const curated = await readCuratedRecords(root, projectPath, "project");
-  assert.deepEqual(curated.records.map((record) => record.id), ["d1", "d2"]);
-
-  const summary = await queryHistory({ root, projectPath, scope: "project", source: "curated", limit: 5 });
-  assert.equal(summary.mode, "summary");
-  assert.equal(summary.entries.length, 2);
-  assert.equal(summary.entries[0].curatedId, "d2");
-  assert.equal(summary.entries[0].rawId, "q2");
-  assert.equal(summary.entries[0].corrects, undefined);
-  assert.equal(summary.entries[0].answerText, "1. B");
-  assert.equal(summary.entries[0].details, undefined);
-
-  const rawSearch = await queryHistory({ root, projectPath, scope: "project", source: "raw", query: "first", limit: 1 });
-  assert.deepEqual(rawSearch.entries.map((entry) => entry.id), ["q1"]);
-  const statusFilter = await queryHistory({ root, projectPath, scope: "project", source: "raw", status: "cancelled" });
-  assert.equal(statusFilter.entries.length, 0);
-  const full = await queryHistory({ root, projectPath, scope: "project", recordId: "q2" });
-  assert.equal(full.mode, "full");
-  assert.equal(full.entries[0].details, "Context two.");
-  assert.deepEqual(full.entries[0].options, [{ label: "B", value: "b" }]);
-  const fullCurated = await queryHistory({ root, projectPath, scope: "project", recordId: "d2" });
-  assert.equal(fullCurated.entries[0].curatedId, "d2");
-  assert.equal(fullCurated.entries[0].curated.corrects, undefined);
-
-  const markdown = await exportCurated({ root, projectPath, scope: "project", format: "markdown" });
-  assert.match(markdown, /# Curated decisions/);
-  assert.match(markdown, /## Second question\?/);
-  assert.match(markdown, /Curated id: `d2`/);
-  assert.match(markdown, /Source id: `q2`/);
-  assert.match(markdown, /- 1\. B/);
-  assert.match(markdown, /## First question\?/);
-  assert.doesNotMatch(markdown, /Corrects/);
-
-  const json = JSON.parse(await exportCurated({ root, projectPath, scope: "project", format: "json" }));
-  assert.equal(json.length, 2);
-  assert.equal(json[0].curatedId, "d1");
-  assert.equal(json[0].record.id, "q1");
-  assert.equal(json[1].curatedId, "d2");
-  assert.equal(json[1].sourceRecordId, "q2");
-  assert.equal(json[1].corrects, undefined);
-  assert.equal(json[1].record.id, "q2");
-
-  const destination = join(root, "out", "decisions.md");
-  await writeExport(destination, markdown);
-  assert.equal(await readFile(destination, "utf8"), markdown);
-});
-
-test("delete appends tombstones that hide raw records, their curated decisions, and curated records", async () => {
+test("delete appends tombstones that hide records while the file keeps the full history", async () => {
   const root = await tempDir("pi-questions-root-");
   const projectPath = "/canonical/project";
   for (const [id, question] of [["q1", "First question?"], ["q2", "Second question?"]]) {
     await recordQuestionResult({
       root, projectPath, scope: "project", id, timestamp: "2026-12-29T00:00:01.000Z",
-      details: { status: "answered", question, mode: "text", answers: [{ type: "text", label: "Yes", value: "Yes" }] },
+      details: answeredDetails(question),
     });
   }
-  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1" });
-  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", id: "d2" });
 
-  // Deleting a curated record hides only that decision; its raw record stays.
-  await deleteRecord({ root, projectPath, scope: "project", source: "curated", recordId: "d2" });
-  assert.deepEqual((await readCuratedRecords(root, projectPath, "project")).records.map((record) => record.id), ["d1"]);
-  assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id).sort(), ["q1", "q2"]);
+  const deleted = await deleteRecord({ root, projectPath, scope: "project", recordId: "q1", timestamp: "2026-12-29T00:00:02.000Z", id: "x1" });
+  assert.equal(deleted.record.deletedRecordId, "q1");
+  assert.equal(deleted.record.version, ANSWER_STORE_VERSION);
+  assert.deepEqual((await readAnswers(root, projectPath, "project")).records.map((record) => record.id), ["q2"]);
+  await assert.rejects(() => deleteRecord({ root, projectPath, scope: "project", recordId: "q1" }), /was not found/);
+  await assert.rejects(() => deleteRecord({ root, projectPath, scope: "project", recordId: "missing" }), /was not found/);
 
-  // Deleting a raw record also hides curated decisions sourced from it.
-  const deleted = await deleteRecord({ root, projectPath, scope: "project", source: "raw", recordId: "q1" });
-  assert.deepEqual(deleted.deletedCuratedIds, ["d1"]);
-  assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id), ["q2"]);
-  assert.equal((await readCuratedRecords(root, projectPath, "project")).records.length, 0);
-  await assert.rejects(() => promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1" }), /was not found/);
-  await assert.rejects(() => deleteRecord({ root, projectPath, scope: "project", source: "raw", recordId: "q1" }), /was not found/);
-  const history = await queryHistory({ root, projectPath, scope: "project", source: "raw", limit: 5 });
+  const history = await queryHistory({ root, projectPath, scope: "project" });
   assert.deepEqual(history.entries.map((entry) => entry.id), ["q2"]);
+  assert.equal(history.total, 1);
+  const fullDeleted = await queryHistory({ root, projectPath, scope: "project", recordId: "q1" });
+  assert.deepEqual(fullDeleted.entries, []);
 
   // Files keep the full history; only markers were appended.
   const answersText = await readFile(answersPath(root, projectPath, "project"), "utf8");
   assert.match(answersText, /"id":"q1"/);
   assert.match(answersText, /"deletedRecordId":"q1"/);
-  const curatedText = await readFile(join(root, "projects", projectHash(projectPath), "curated.jsonl"), "utf8");
-  assert.match(curatedText, /"deletedRecordId":"d1"/);
-  assert.match(curatedText, /"deletedRecordId":"d2"/);
 });
 
-test("unpromote tombstones every curated record of a raw record and keeps the raw record", async () => {
+test("visible records include answered records only", async () => {
   const root = await tempDir("pi-questions-root-");
   const projectPath = "/canonical/project";
-  for (const [id, question] of [["q1", "First question?"], ["q2", "Second question?"]]) {
+  const path = answersPath(root, projectPath, "project");
+  await mkdir(join(root, "projects", projectHash(projectPath)), { recursive: true });
+  const records = [
+    { version: 1, id: "q_cancelled", timestamp: "2026-12-29T00:00:01.000Z", status: "cancelled", question: "Cancelled?", mode: "text", answers: [] },
+    { version: 1, id: "q_unavailable", timestamp: "2026-12-29T00:00:02.000Z", status: "unavailable", question: "Unavailable?", mode: "text", answers: [] },
+    { version: 1, id: "q_answered", timestamp: "2026-12-29T00:00:03.000Z", status: "answered", question: "Answered?", mode: "text", answers: [{ type: "text", label: "Yes", value: "Yes" }] },
+  ];
+  await writeFile(path, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`, "utf8");
+  const answers = await readAnswers(root, projectPath, "project");
+  assert.deepEqual(answers.records.map((record) => record.id), ["q_answered"]);
+  const history = await queryHistory({ root, projectPath, scope: "project" });
+  assert.deepEqual(history.entries.map((entry) => entry.id), ["q_answered"]);
+});
+
+test("queryHistory pages through every visible record and returns full details by id", async () => {
+  const root = await tempDir("pi-questions-root-");
+  const projectPath = "/canonical/project";
+  for (let i = 1; i <= 3; i++) {
     await recordQuestionResult({
-      root, projectPath, scope: "project", id, timestamp: "2026-12-29T00:00:01.000Z",
-      details: { status: "answered", question, mode: "text", answers: [{ type: "text", label: "Yes", value: "Yes" }] },
+      root,
+      projectPath,
+      scope: "project",
+      id: `q${i}`,
+      timestamp: `2026-12-29T00:00:0${i}.000Z`,
+      details: answeredDetails(`Question ${i}?`),
+      options: [{ label: "A", value: "a", description: "First." }],
     });
   }
-  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1" });
-  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d1b" });
-  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q2", id: "d2" });
 
-  const removed = await unpromoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1" });
-  assert.deepEqual(removed.removedCuratedIds, ["d1", "d1b"]);
-  assert.deepEqual((await readCuratedRecords(root, projectPath, "project")).records.map((record) => record.id), ["d2"]);
-  assert.deepEqual((await readRawRecords(root, projectPath, "project")).records.map((record) => record.id).sort(), ["q1", "q2"]);
+  const first = await queryHistory({ root, projectPath, scope: "project", limit: 2 });
+  assert.equal(first.mode, "summary");
+  assert.equal(first.total, 3);
+  assert.equal(first.offset, 0);
+  assert.equal(first.limit, 2);
+  assert.equal(first.hasMore, true);
+  assert.deepEqual(first.entries.map((entry) => entry.id), ["q3", "q2"]);
+  assert.equal(first.entries[0].question, "Question 3?");
+  assert.equal(first.entries[0].answerText, "1. A");
+  assert.equal(first.entries[0].details, undefined);
 
-  // Un-curating again is a no-op, and the record can be promoted afresh.
-  assert.deepEqual((await unpromoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1" })).removedCuratedIds, []);
-  await promoteRecord({ root, projectPath, scope: "project", sourceRecordId: "q1", id: "d3" });
-  assert.deepEqual((await readCuratedRecords(root, projectPath, "project")).records.map((record) => record.id), ["d2", "d3"]);
-  await assert.rejects(() => unpromoteRecord({ root, projectPath, scope: "project", sourceRecordId: "missing" }), /was not found/);
+  const second = await queryHistory({ root, projectPath, scope: "project", limit: 2, offset: 2 });
+  assert.deepEqual(second.entries.map((entry) => entry.id), ["q1"]);
+  assert.equal(second.hasMore, false);
+  assert.equal(second.offset, 2);
+
+  const filtered = await queryHistory({ root, projectPath, scope: "project", query: "question 1" });
+  assert.deepEqual(filtered.entries.map((entry) => entry.id), ["q1"]);
+
+  const full = await queryHistory({ root, projectPath, scope: "project", recordId: "q2" });
+  assert.equal(full.mode, "full");
+  assert.equal(full.entries[0].id, "q2");
+  assert.equal(full.entries[0].details, "Pick one.");
+  assert.deepEqual(full.entries[0].options, [{ label: "A", value: "a", description: "First." }]);
+
+  const tooFar = await queryHistory({ root, projectPath, scope: "project", offset: 99 });
+  assert.deepEqual(tooFar.entries, []);
+  assert.equal(tooFar.total, 3);
 });
 
 test("store state is disabled for untrusted projects and missing cwd", async () => {
@@ -302,7 +281,7 @@ test("store state is disabled for untrusted projects and missing cwd", async () 
   assert.equal(missing.enabled, false);
 });
 
-test("the extension records only when the store is on and trusted", async () => {
+test("the extension records answered results only when the store is on and trusted", async () => {
   const dataRoot = await tempDir("pi-questions-data-");
   const restore = await setDataRoot(dataRoot);
   try {
@@ -337,6 +316,14 @@ test("the extension records only when the store is on and trusted", async () => 
         }],
       },
     });
+
+    // A cancelled question writes no record.
+    const aborted = new AbortController();
+    aborted.abort();
+    const cancelled = await tool.execute("cancel", { question: "Cancel?" }, aborted.signal, undefined, ctx);
+    assert.equal(cancelled.details.status, "cancelled");
+    assert.equal(existsSync(answersPath(join(dataRoot, "pi-questions"), canonical, "project")), false);
+
     const pending = tool.execute("on", { question: "On?", details: "Record me." }, undefined, undefined, ctx);
     for (let i = 0; i < 100 && !ctx.component; i++) {
       await new Promise((resolve) => setTimeout(resolve, 2));
@@ -349,6 +336,7 @@ test("the extension records only when the store is on and trusted", async () => 
     const path = answersPath(join(dataRoot, "pi-questions"), canonical, "project");
     const lines = (await readFile(path, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.equal(lines.length, 1);
+    assert.equal(lines[0].version, ANSWER_STORE_VERSION);
     assert.equal(lines[0].id.startsWith("q_"), true);
     assert.equal(lines[0].sessionId, "session-on");
     assert.equal(lines[0].scope, "project");
@@ -365,23 +353,20 @@ test("the extension records only when the store is on and trusted", async () => 
     const abortUntrusted = new AbortController();
     abortUntrusted.abort();
     await tool.execute("untrusted", { question: "No?" }, abortUntrusted.signal, undefined, untrustedCtx);
-    assert.equal((await readRawRecords(join(dataRoot, "pi-questions"), canonical, "project")).records.length, 1);
+    assert.equal((await readAnswers(join(dataRoot, "pi-questions"), canonical, "project")).records.length, 1);
 
+    // A cancelled user-scope question writes no user record.
     const userAbort = new AbortController();
     userAbort.abort();
     await tool.execute("user", { question: "User?", scope: "user" }, userAbort.signal, undefined, ctx);
-    const userLines = (await readRawRecords(join(dataRoot, "pi-questions"), canonical, "user")).records;
-    assert.equal(userLines.length, 1);
-    assert.equal(userLines[0].scope, "user");
-    assert.equal(userLines[0].status, "cancelled");
+    assert.equal(existsSync(join(dataRoot, "pi-questions", "user", "answers.jsonl")), false);
 
+    // An unavailable RPC call writes no record.
     const rpcCtx = Object.assign(ui("rpc"), { cwd: onProject, isProjectTrusted: () => true, sessionManager: { getSessionId: () => "session-rpc" } });
     const unavailable = await tool.execute("rpc", { question: "Rpc?" }, undefined, undefined, rpcCtx);
     assert.equal(unavailable.details.status, "unavailable");
-    const projectRecords = (await readRawRecords(join(dataRoot, "pi-questions"), canonical, "project")).records;
-    assert.equal(projectRecords.length, 2);
-    assert.equal(projectRecords[1].status, "unavailable");
-    assert.equal(projectRecords[1].message, "ask_user_question requires interactive mode UI");
+    const projectRecords = (await readAnswers(join(dataRoot, "pi-questions"), canonical, "project")).records;
+    assert.equal(projectRecords.length, 1);
 
     const sessionStart = handlers.get("session_start")[0];
     await sessionStart({ type: "session_start", reason: "startup" }, {
@@ -439,8 +424,8 @@ test("F1 switches the dialog scope and records the selected scope", async () => 
     choiceCtx.component.handleInput("ctrl+enter");
     const choiceResult = await choice;
     assert.equal(choiceResult.details.status, "answered");
-    assert.equal((await readRawRecords(root, canonical, "project")).records.length, 0);
-    const userRecords = (await readRawRecords(root, canonical, "user")).records;
+    assert.equal((await readAnswers(root, canonical, "project")).records.length, 0);
+    const userRecords = (await readAnswers(root, canonical, "user")).records;
     assert.equal(userRecords.length, 1);
     assert.equal(userRecords[0].scope, "user");
     assert.equal(userRecords[0].answers[0].value, "a");
@@ -459,7 +444,7 @@ test("F1 switches the dialog scope and records the selected scope", async () => 
     textCtx.component.handleInput("enter");
     const textResult = await textQuestion;
     assert.equal(textResult.details.answers[0].value, "`answer`");
-    const textUser = (await readRawRecords(root, canonical, "user")).records;
+    const textUser = (await readAnswers(root, canonical, "user")).records;
     assert.equal(textUser.length, 2);
     assert.equal(textUser[1].scope, "user");
     assert.equal(textUser[1].answers[0].value, "`answer`");
@@ -514,8 +499,8 @@ test("F1 switches the dialog scope while editing custom answer text", async () =
     ctx.component.handleInput("ctrl+enter");
     const result = await pending;
     assert.equal(result.details.status, "answered");
-    assert.equal((await readRawRecords(root, canonical, "project")).records.length, 0);
-    const userRecords = (await readRawRecords(root, canonical, "user")).records;
+    assert.equal((await readAnswers(root, canonical, "project")).records.length, 0);
+    const userRecords = (await readAnswers(root, canonical, "user")).records;
     assert.equal(userRecords.length, 1);
     assert.equal(userRecords[0].scope, "user");
     assert.deepEqual(userRecords[0].answers, [{ type: "custom", label: "note", value: "note" }]);
@@ -539,10 +524,12 @@ test("a store write failure warns without changing the tool result", async () =>
       sessionManager: { getSessionId: () => "session-fail" },
     });
     ctx.ui.notify = (message, level) => notes.push({ message, level });
-    const controller = new AbortController();
-    controller.abort();
-    const result = await tool.execute("fail", { question: "Still returns?" }, controller.signal, undefined, ctx);
-    assert.equal(result.details.status, "cancelled");
+    const pending = tool.execute("fail", { question: "Still returns?" }, undefined, undefined, ctx);
+    for (let i = 0; i < 100 && !ctx.component; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    ctx.component.handleInput("ok");
+    ctx.component.handleInput("enter");
+    const result = await pending;
+    assert.equal(result.details.status, "answered");
     assert.equal(notes.length, 1);
     assert.equal(notes[0].level, "warning");
     assert.match(notes[0].message, /answer store failed/);
@@ -551,35 +538,64 @@ test("a store write failure warns without changing the tool result", async () =>
   }
 });
 
-test("question_history reads curated and raw records and handles malformed lines", async () => {
+test("question_history pages visible records and handles deleted records and malformed lines", async () => {
   const dataRoot = await tempDir("pi-questions-data-");
   const restore = await setDataRoot(dataRoot);
   try {
     const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
     const canonical = await realpath(cwd);
     const root = join(dataRoot, "pi-questions");
-    await recordQuestionResult({
-      root, projectPath: canonical, scope: "project", id: "q1", timestamp: "2026-12-29T00:00:01.000Z",
-      details: { status: "answered", question: "Which color?", mode: "text", answers: [{ type: "text", label: "Blue", value: "Blue" }] },
-    });
-    await promoteRecord({ root, projectPath: canonical, scope: "project", sourceRecordId: "q1", id: "d1", timestamp: "2026-12-29T00:00:02.000Z" });
+    for (let i = 1; i <= 3; i++) {
+      await recordQuestionResult({
+        root,
+        projectPath: canonical,
+        scope: "project",
+        id: `q${i}`,
+        timestamp: `2026-12-29T00:00:0${i}.000Z`,
+        details: answeredDetails(`Question ${i}?`),
+        options: [{ label: "A", value: "a", description: "First." }],
+      });
+    }
+    await deleteRecord({ root, projectPath: canonical, scope: "project", recordId: "q1" });
     await writeFile(answersPath(root, canonical, "project"), `${await readFile(answersPath(root, canonical, "project"), "utf8")}bad line\n`, "utf8");
     const { tools } = await loadExtension();
     const history = tools.get("question_history");
     const ctx = { cwd, isProjectTrusted: () => true };
-    const listed = await history.execute("h1", {}, undefined, undefined, ctx);
+
+    const listed = await history.execute("h1", { limit: 1 }, undefined, undefined, ctx);
     assert.equal(listed.details.entries.length, 1);
-    assert.equal(listed.details.entries[0].curatedId, "d1");
+    assert.equal(listed.details.entries[0].id, "q3");
+    assert.equal(listed.details.total, 2);
+    assert.equal(listed.details.offset, 0);
+    assert.equal(listed.details.limit, 1);
+    assert.equal(listed.details.hasMore, true);
     assert.equal(listed.details.invalid, 1);
+    assert.match(listed.content[0].text, /Showing 1-1 of 2\. Call again with offset=1 for more\./);
     assert.match(listed.content[0].text, /Skipped 1 malformed record lines/);
-    const raw = await history.execute("h2", { source: "raw", query: "color" }, undefined, undefined, ctx);
-    assert.equal(raw.details.entries[0].rawId, "q1");
-    const full = await history.execute("h3", { recordId: "q1" }, undefined, undefined, ctx);
-    assert.match(full.content[0].text, /Which color\?/);
-    const missing = await history.execute("h4", { recordId: "nope" }, undefined, undefined, ctx);
+
+    const next = await history.execute("h2", { limit: 1, offset: 1 }, undefined, undefined, ctx);
+    assert.equal(next.details.entries[0].id, "q2");
+    assert.equal(next.details.hasMore, false);
+    assert.match(next.content[0].text, /Showing 2-2 of 2\./);
+
+    const filtered = await history.execute("h3", { query: "question 2" }, undefined, undefined, ctx);
+    assert.deepEqual(filtered.details.entries.map((entry) => entry.id), ["q2"]);
+
+    const full = await history.execute("h4", { recordId: "q3" }, undefined, undefined, ctx);
+    assert.match(full.content[0].text, /Question 3\?/);
+    assert.deepEqual(full.details.entries[0].options, [{ label: "A", value: "a", description: "First." }]);
+
+    const deleted = await history.execute("h5", { recordId: "q1" }, undefined, undefined, ctx);
+    assert.match(deleted.content[0].text, /No matching records/);
+
+    const missing = await history.execute("h6", { recordId: "nope" }, undefined, undefined, ctx);
     assert.match(missing.content[0].text, /No matching records/);
+
+    const tooFar = await history.execute("h7", { offset: 99 }, undefined, undefined, ctx);
+    assert.match(tooFar.content[0].text, /No records at this offset\. Total: 2\./);
+
     const offCtx = { cwd: await tempDir("pi-questions-off-"), isProjectTrusted: () => true };
-    const off = await history.execute("h5", {}, undefined, undefined, offCtx);
+    const off = await history.execute("h8", {}, undefined, undefined, offCtx);
     assert.match(off.content[0].text, /answer store is off/);
   } finally {
     restore();

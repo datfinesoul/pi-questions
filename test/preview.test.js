@@ -32,7 +32,7 @@ test('every preview includes context and choice previews include option descript
   const single = result.stdout.split('SINGLE-SELECT\n')[1].split('MULTI-SELECT\n')[0];
   const multi = result.stdout.split('MULTI-SELECT\n')[1].split('BROWSER\n')[0];
   const browser = result.stdout.split('BROWSER\n')[1];
-  assert.match(browser, /Preview — raw · 2026-12-29 00:00/);
+  assert.match(browser, /Preview — project · 2026-12-29 00:00/);
   assert.doesNotMatch(browser, /id: preview-q1|single-select · project/);
   assert.match(browser, /Context\n {2}Dark themes stay readable in bright rooms\. This sample changes nothing\./);
   assert.ok(browser.indexOf('Context\n') < browser.indexOf('\nQuestion\n'));

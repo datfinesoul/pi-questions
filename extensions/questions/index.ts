@@ -133,6 +133,7 @@ function captureContextMessage(ctx: any): string | undefined {
 }
 
 async function recordResult(ctx: any, params: any, result: any, selectedScope: "project" | "user" = normalizeScope(params.scope), contextMessage?: string) {
+	if (result?.details?.status !== "answered") return result;
 	try {
 		const state = await resolveStoreState(ctx);
 		if (!state.enabled || !state.projectPath || !result?.details) return result;
@@ -188,9 +189,9 @@ export default function askUserQuestion(pi: ExtensionAPI) {
   registerQuestionRecovery(pi);
   registerQuestionHistory(pi);
   pi.registerCommand("questions", {
-    description: "Browse or curate saved question answers, or export a decisions document",
+    description: "Browse saved question answers",
     getArgumentCompletions(prefix: string) {
-      const choices = ["status", "raw", "curated", "export", "user"];
+      const choices = ["status", "user"];
       return choices.filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
     },
     handler: (args, ctx) => runQuestionsCommand(args, ctx),

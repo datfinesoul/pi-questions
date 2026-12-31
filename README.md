@@ -93,7 +93,7 @@ The extension creates the file and keeps unknown keys. It does not overwrite a f
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `decisionRule` | `"on"`, `"recover"`, or `"off"` | `"on"` maintains the rule in `AGENTS.md`. `"recover"` also permits one corrective response for an announced question without a tool call. `"off"` stops rule maintenance, retries, and later offers. |
-| `answerStore` | `"off"` or `"on"` | `"on"` records question results and enables `question_history`. Missing or invalid values keep the store off. |
+| `answerStore` | `"off"` or `"on"` | `"on"` records answered question results and enables `question_history`. Missing or invalid values keep the store off. |
 
 Any other value is invalid. The extension reports it with a warning, then offers that field again. An invalid `answerStore` value leaves the store off.
 
@@ -141,7 +141,7 @@ The answer store is off by default. The startup offer selects No first, so Enter
 }
 ```
 
-The extension records each result without a model turn or a model file edit. It records `answered`, `cancelled`, and `unavailable` outcomes. A store write failure shows a warning and does not change the tool result. The extension records only when the project is trusted. When the store is on, each question dialog shows a store icon and a `[F1]` hint at the bottom left of the footer. The icon is `🏠` for project scope and `👤` for user scope. The project scope is the default. Press F1 to switch the scope before submitting.
+The extension records each answered result without a model turn or a model file edit. It does not record cancelled or unavailable results. A store write failure shows a warning and does not change the tool result. The extension records only when the project is trusted. When the store is on, each question dialog shows a store icon and a `[F1]` hint at the bottom left of the footer. The icon is `🏠` for project scope and `👤` for user scope. The project scope is the default. Press F1 to switch the scope before submitting.
 
 The base directory is `$XDG_DATA_HOME/pi-questions` when `XDG_DATA_HOME` is an absolute path. Otherwise it is `~/.local/share/pi-questions`. The project path is the canonical working directory with symlinks resolved. The directory name uses a SHA-256 hash of that path.
 
@@ -149,37 +149,28 @@ The base directory is `$XDG_DATA_HOME/pi-questions` when `XDG_DATA_HOME` is an a
 pi-questions/
 ├── projects/
 │   └── <project-hash>/
-│       ├── answers.jsonl
-│       └── curated.jsonl
+│       └── answers.jsonl
 └── user/
-    ├── answers.jsonl
-    └── curated.jsonl
+    └── answers.jsonl
 ```
 
-Each raw record is one JSON object on one line. It contains the schema version, record id, timestamp, session id, scope, canonical project path, status, question, optional details, mode, shown options, and answers. When the model sends the framed context message before the call, the record also stores its plain text as `contextMessage`. The extension captures it at call time from the nearest assistant message on the session branch. Records written before this capture have no `contextMessage`. The `scope` argument writes a result to the project log or the user log.
+Each answer record is one JSON object on one line. It contains the schema version, record id, timestamp, session id, scope, canonical project path, status, question, optional details, mode, shown options, and answers. When the model sends the framed context message before the call, the record also stores its plain text as `contextMessage`. The extension captures it at call time from the nearest assistant message on the session branch. Records written before this capture have no `contextMessage`. The `scope` argument writes an answer to the project log or the user log. A delete marker is one more JSON line. It contains `deletedRecordId` and names the hidden record.
 
-The extension exposes the read-only `question_history` tool only when the store is on. The tool returns compact summaries by default. It returns full details only for a requested record id. It supports `scope`, `source` (`"curated"` or `"raw"`), `query`, `status`, `limit` from 1 to 20, and `recordId`. The extension does not add the store to the model prompt.
+The extension exposes the read-only `question_history` tool only when the store is on. The tool reads visible answers and hides deleted records. It returns compact summaries by default. It returns full details only for a requested record id. It supports `scope`, `query`, `offset`, `limit` from 1 to 20, and `recordId`. A summary result includes the total match count and a `hasMore` flag. Use `offset` to read the next page. The extension does not add the store to the model prompt. Use the tool instead of the store files. The files keep deleted records and delete markers.
 
-#### Curate and export
+#### Browse and delete
 
-Use the human `/questions` command to browse records and manage curated decisions. The model cannot promote, delete, or export records.
+Use the human `/questions` command to browse and delete saved answers. The model cannot delete records.
 
 | Command | Behavior |
 | --- | --- |
-| `/questions` | Open the questions browser on the raw records tab. |
+| `/questions` | Open the questions browser. |
 | `/questions status` | Show the setting, store directory, project path, and record counts. |
-| `/questions raw` | Open the browser on the raw records tab. |
-| `/questions curated` | Open the browser on the curated decisions tab. |
-| `/questions export [path]` | Export current curated decisions to a Markdown or JSON file. Without a path, the command asks for one. |
 | `/questions user ...` | Run the same action for the user scope. |
 
-The browser shows the question in each row. Open a preview to read the answer. The browser lists answered records only. Cancelled and unavailable results stay in the store. A `◆` icon marks a promoted raw record. Press Right arrow or Enter to open a full preview of the selected record. A preview shows the captured context message above the question when the record has one. Press Tab to switch between raw records and curated decisions. Press F1 to switch between project and user answers. Press `c` to toggle curation. It curates an uncurated raw record. It removes the curation from a curated record and keeps the raw record. Press `d` to delete the selected record. Deletion appends a marker to the store. The browser, the history tool, status counts, and exports hide marked records. Deleting a raw record also hides its curated decisions. Deleting a curated decision keeps its raw record. Press `e` to export curated decisions. Press `/` to search the question, details, options, and answers as you type. Press `?` to show all keys. Press Escape to go back, clear the search, or close the browser. The browser stays open after a curation change or a deletion.
+The browser shows the question in each row. Open a preview to read the answer. The browser lists visible answers only and does not show deleted records. Press Right arrow or Enter to open a full preview of the selected record. A preview shows the captured context message above the question when the record has one. Press F1 to switch between project and user answers. Press `d` to delete the selected record. The browser asks for confirmation first. Deletion appends a marker to the store. The browser, the history tool, and status counts hide that record. The store file keeps the record and the marker. Press `/` to search the question, details, options, and answers as you type. Press `?` to show all keys. Press Escape to go back, clear the search, or close the browser. The browser stays open after a deletion.
 
-A promotion appends a curated record that points to the raw record. The earlier records stay in the file. Removing a curation appends delete markers for the curated records of the raw record. Readers hide those curated records. The raw record stays. Curated queries and exports return current records by default.
-
-A `.json` export path writes an array of curated entries with resolved raw records. Other paths write Markdown. Each export includes the curated id and source record id. Export is the only extension path from the store to a project document. The extension never writes project documents automatically.
-
-The store is not a security boundary and does not redact free text. Do not enter secrets. A path move creates a new project identity. Old records stay under the earlier hash. Malformed JSONL lines are skipped without stopping the command or tool.
+The store keeps one visible set of answers. The extension writes no project documents. Deletion never rewrites the store file. Use the manual cleanup step below to remove hidden records.
 
 #### Clean up deleted records manually
 
@@ -191,7 +182,7 @@ mv answers.jsonl.compact answers.jsonl
 chmod 600 answers.jsonl
 ```
 
-Repeat the command for `answers.jsonl` and for `curated.jsonl`, in the project directory and in the `user` directory, for each store that you want to clean. Do not remove only the marker lines. The deleted records then become visible again. If `jq` reports an error, a line is not JSON. The original file stays unchanged. Remove the malformed lines first, or leave the file unchanged.
+Run the command for each `answers.jsonl` that you want to clean: in the project directory and in the `user` directory. Do not remove only the marker lines. The deleted records then become visible again. If `jq` reports an error, a line is not JSON. The original file stays unchanged. Remove the malformed lines first, or leave the file unchanged.
 
 ### The rule block
 
@@ -227,7 +218,7 @@ The retry budget resets for new user input. A successful question call clears th
 
 A shared process-level lock serializes dialogs with other extensions that use `__piSharedUiLock`. An active abort closes the dialog and releases its listener and lock. An aborted queued call waits for earlier dialogs before it returns cancellation. It does not open a dialog.
 
-The extension returns answers to the model through ordinary tool results, which Pi can store in the session. When the answer store is on, the extension also appends the result to the project or user JSONL log. The store keeps raw records and curated pointers, skips malformed lines, and writes curated exports only when a human runs `/questions export`. Do not enter secrets. Cancellation is not an authorization policy. This extension is not a security boundary.
+The extension returns answers to the model through ordinary tool results, which Pi can store in the session. When the answer store is on, the extension also appends the answered result to the project or user JSONL log. The store keeps answered records and delete markers, skips malformed lines, and hides deleted records from the browser and the history tool. The extension writes no project documents. Do not enter secrets. Cancellation is not an authorization policy. This extension is not a security boundary.
 
 Choice rendering caches by terminal width. Keys 1–9 reach the first nine rows only. Up and Down stop at the first and last rows. Large choice lists have no explicit scrolling or filtering. The extension collects one question per call. Prompt guidance does not enforce question count, the context message, or recommendation order. The optional retry only detects the specific unmatched-frame case.
 
