@@ -52,7 +52,7 @@ export async function loadPreviewHost(entry = process.env.PI_CODING_AGENT_ENTRY)
       { label: 'Light', value: 'light', description: 'Softer in dim rooms.' },
     ];
     await store.recordQuestionResult({
-      root, projectPath, scope: 'project', id: 'preview-q1', timestamp: '2026-12-29T00:00:02.000Z',
+      root, projectPath, id: 'preview-q1', timestamp: '2026-12-29T00:00:02.000Z',
       details: {
         status: 'answered', question: 'Which editor theme should the sample use?',
         context: 'Pick a theme for the preview. This sample changes nothing.',
@@ -66,7 +66,7 @@ export async function loadPreviewHost(entry = process.env.PI_CODING_AGENT_ENTRY)
       contextMessage: 'Dark themes stay readable in bright rooms. This sample changes nothing.',
     });
     await store.recordQuestionResult({
-      root, projectPath, scope: 'project', id: 'preview-q2', timestamp: '2026-12-29T00:00:01.000Z',
+      root, projectPath, id: 'preview-q2', timestamp: '2026-12-29T00:00:01.000Z',
       details: {
         status: 'answered', question: 'What should this environment be called?',
         mode: 'text', answers: [{ type: 'text', label: 'Preview environment', value: 'Preview environment' }],

@@ -1,7 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-  normalizeScope,
   queryHistory,
   resolveStoreState,
 } from "../../src/answer-store.ts";
@@ -9,9 +8,6 @@ import {
 export const QUESTION_HISTORY_TOOL = "question_history";
 
 const HistoryParams = Type.Object({
-  scope: Type.Optional(Type.String({
-    description: 'Use "project" for answers in this project or "user" for answers shared across projects. Default "project".',
-  })),
   query: Type.Optional(Type.String({
     description: "Optional case-insensitive text filter.",
   })),
@@ -58,11 +54,9 @@ export function registerQuestionHistory(pi: ExtensionAPI) {
             details: { enabled: false },
           };
         }
-        const scope = normalizeScope(params.scope);
         const result = await queryHistory({
           root: state.root,
           projectPath: state.projectPath,
-          scope,
           query: params.query,
           offset: params.offset,
           limit: params.limit,
@@ -89,7 +83,6 @@ export function registerQuestionHistory(pi: ExtensionAPI) {
         return {
           content: [{ type: "text", text }],
           details: {
-            scope,
             entries,
             invalid: result.invalid,
             total: result.total,

@@ -19,6 +19,13 @@ test('tool guidance requests concise wording without losing decision-critical in
   assert.match(fields.options.items.properties.label.description, /2–6 words/);
   assert.match(fields.options.items.properties.description.description, /one short sentence/);
 });
+test('ask_user_question keeps no scope parameter or preference-store wording', () => {
+  assert.equal(tool.parameters.properties.scope, undefined);
+  const guidance = tool.promptGuidelines.join('\n');
+  assert.doesNotMatch(guidance, /lasting preference|Set scope|Record the answer in the/);
+  assert.doesNotMatch(tool.parameters.properties.question.description, /preference/);
+});
+
 test('tool guidance puts decision context before the call and keeps references clear', () => {
   const guidance = tool.promptGuidelines.join('\n');
   assert.match(guidance, /Before the ask_user_question call, write one short message with the context the user needs to decide\./);

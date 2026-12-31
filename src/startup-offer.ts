@@ -10,7 +10,7 @@ export const OFFER_HINT = "Enter selects an option. Escape leaves the decision o
 
 export const STORE_OFFER_TITLE = "Turn on the answer store for this project?";
 export const STORE_OFFER_PARAGRAPHS = [
-  "Records each question and answer in append-only logs under your user data directory. Project and user scopes stay separate.",
+  "Records each question and answer in append-only logs under your user data directory.",
   "Adds the `/questions` browser and the read-only `question_history` tool. The store is not a security boundary. Do not enter secrets.",
 ];
 export const STORE_OFFER_CHOICES = ["Yes", "No"];

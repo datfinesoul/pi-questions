@@ -2,7 +2,6 @@ import { Key, matchesKey, isKeyRelease, decodeKittyPrintable, truncateToWidth, v
 import {
   deleteRecord,
   matchesQuery,
-  normalizeScope,
   projectHash,
   readAnswers,
   resolveStoreState,
@@ -30,8 +29,8 @@ function shortText(text: unknown, max = 64): string {
   return value.length > max ? `${value.slice(0, max - 3)}...` : value;
 }
 
-async function loadBrowserData(state: any, scope: string): Promise<BrowserData> {
-  const answers = await readAnswers(state.root, state.projectPath, scope);
+async function loadBrowserData(state: any): Promise<BrowserData> {
+  const answers = await readAnswers(state.root, state.projectPath);
   return {
     entries: sortNewest(answers.records).map((record: any) => ({ raw: record })),
     count: answers.records.length,
@@ -103,7 +102,6 @@ const HELP_LINES = [
   "d opens a delete confirmation. It hides the record from this browser and the assistant.",
   "/ searches the question, details, options, and answers.",
   "Esc clears the search first, then closes the browser.",
-  "F1 switches between project and user answers.",
 ];
 
 function createBrowserComponent(options: {
@@ -111,12 +109,10 @@ function createBrowserComponent(options: {
   theme: any;
   done: (value: any) => void;
   state: any;
-  scope: string;
   initialData: BrowserData;
-  reload: (scope: string) => Promise<BrowserData>;
+  reload: () => Promise<BrowserData>;
 }) {
   const { tui, theme, done, state, reload } = options;
-  let currentScope = options.scope;
   let data = options.initialData;
   let mode: BrowserMode = "list";
   let searching = false;
@@ -181,7 +177,7 @@ function createBrowserComponent(options: {
   function renderList(width: number, focusedCursor: number, scroll: number): { out: string[]; scroll: number } {
     const entries = visibleEntries();
     if (entries.length === 0) {
-      const text = query ? ` No records match "${query}".` : ` No ${currentScope} answers recorded yet.`;
+      const text = query ? ` No records match "${query}".` : " No answers recorded yet.";
       const rows = wrapTextWithAnsi(text, Math.max(1, width)).map((line) => truncateToWidth(theme.fg("dim", line), width));
       return { out: rows, scroll: 0 };
     }
@@ -209,12 +205,12 @@ function createBrowserComponent(options: {
     lines.push(rule());
 
     let title: string;
-    if (mode === "help") title = ` Questions — ${currentScope} · help`;
+    if (mode === "help") title = " Questions — help";
     else if (mode === "confirm-delete") title = " Delete record?";
-    else if (mode === "preview" && previewEntry) title = ` Preview — ${currentScope} · ${String(previewEntry.raw?.timestamp ?? "").slice(0, 16).replace("T", " ")}`;
-    else title = ` Questions — ${currentScope} · ${data.count} answer${data.count === 1 ? "" : "s"}${data.invalid ? ` · ${data.invalid} malformed skipped` : ""}${query ? ` · filter "${shortText(query, 24)}"` : ""}`;
+    else if (mode === "preview" && previewEntry) title = ` Preview — ${String(previewEntry.raw?.timestamp ?? "").slice(0, 16).replace("T", " ")}`;
+    else title = ` Questions — ${data.count} answer${data.count === 1 ? "" : "s"}${data.invalid ? ` · ${data.invalid} malformed skipped` : ""}${query ? ` · filter "${shortText(query, 24)}"` : ""}`;
     if (mode === "preview" && previewEntry) {
-      // Date and scope stay in the top row on the left. The short id sits
+      // Date stays in the top row on the left. The short id sits
       // muted at the right edge. Full ids and other metadata are not shown.
       const rightPlain = shortId(previewEntry.raw?.id);
       const rightWidth = visibleWidth(rightPlain);
@@ -257,23 +253,17 @@ function createBrowserComponent(options: {
     lines.push("");
     if (statusLine) lines.push(truncateToWidth(theme.fg("success", ` ${statusLine}`), width));
 
-    const scopeIcon = currentScope === "user" ? "👤" : "🏠";
-    // Like the ask dialogs, the scope icon and [F1] hint lead the footer on
-    // screens where F1 switches scope (list and search).
-    const scopePrefix = mode === "list"
-      ? `${theme.fg(currentScope === "user" ? "warning" : "accent", theme.bold(scopeIcon))}${theme.fg("dim", "[F1]")} `
-      : "";
     let footer: string;
     if (mode === "help") footer = footerFor(["↑↓ scroll · ? / Esc back", "↑↓ · ? / Esc back"], width);
     else if (mode === "confirm-delete") footer = footerFor(["Enter delete · Esc back", "Enter · Esc back"], width, "", true);
     else if (mode === "preview") footer = footerFor(["↑↓ scroll · d delete · ← back · Esc back", "↑↓ scroll · ← / Esc back"], width);
-    else if (searching) footer = footerFor(["Type to filter · Enter keep · Esc clear · ↑↓ move", "Enter keep · Esc clear"], width, scopePrefix);
+    else if (searching) footer = footerFor(["Type to filter · Enter keep · Esc clear · ↑↓ move", "Enter keep · Esc clear"], width);
     else footer = footerFor([
       "↑↓ move · → preview · d delete · / search · ? help · Esc close",
       "↑↓ move · → preview · ? help · Esc close",
       "→ preview · Esc close",
       "Esc close",
-    ], width, scopePrefix);
+    ], width);
     lines.push(footer);
     lines.push(rule());
     return lines;
@@ -287,13 +277,12 @@ function createBrowserComponent(options: {
       await deleteRecord({
         root: state.root,
         projectPath: state.projectPath,
-        scope: normalizeScope(currentScope),
         recordId,
       });
       const note = `Deleted question ${recordId}.`;
       notes.push(note);
       statusLine = note;
-      data = await reload(currentScope);
+      data = await reload();
       previewEntry = undefined;
     } catch (error) {
       statusLine = `pi-questions: ${(error as Error).message}`;
@@ -312,28 +301,6 @@ function createBrowserComponent(options: {
     mode = "confirm-delete";
   }
 
-  // F1 mirrors the ask dialog scope switch: same component, other store.
-  async function switchScope() {
-    busy = true;
-    try {
-      const other = currentScope === "user" ? "project" : "user";
-      data = await reload(other);
-      currentScope = other;
-      cursor = 0;
-      query = "";
-      searching = false;
-      listScroll = 0;
-      previewEntry = undefined;
-      mode = "list";
-      statusLine = `Now showing ${currentScope} answers.`;
-    } catch (error) {
-      statusLine = `pi-questions: ${(error as Error).message}`;
-    } finally {
-      busy = false;
-    }
-    tui.requestRender();
-  }
-
   function handleInput(input: string) {
     if (isKeyRelease?.(input)) return;
     if (busy) return;
@@ -346,8 +313,6 @@ function createBrowserComponent(options: {
       tui.requestRender();
       return;
     }
-
-    if (mode === "list" && matchesKey(input, Key.f1)) { void switchScope(); return; }
 
     if (searching && mode === "list") {
       if (matchesKey(input, Key.escape)) { searching = false; query = ""; cursor = 0; }
@@ -419,9 +384,8 @@ function requireEnabled(ctx: any, state: any): boolean {
   return true;
 }
 
-async function showStatus(ctx: any, state: any, scope: string) {
+async function showStatus(ctx: any, state: any) {
   const lines = [
-    `Scope: ${scope}`,
     `Answer store: ${state.enabled ? "on" : "off"}`,
     `Store directory: ${state.root}`,
   ];
@@ -432,32 +396,28 @@ async function showStatus(ctx: any, state: any, scope: string) {
     lines.push(`Project hash: ${projectHash(state.projectPath)}`);
   }
   if (state.enabled && state.projectPath) {
-    const answers = await readAnswers(state.root, state.projectPath, scope);
-    lines.push(`${scope === "user" ? "User" : "Project"} answers: ${answers.records.length}`);
-    const otherScope = scope === "user" ? "project" : "user";
-    const otherAnswers = await readAnswers(state.root, state.projectPath, otherScope);
-    lines.push(`${otherScope === "user" ? "User" : "Project"} answers: ${otherAnswers.records.length}`);
+    const answers = await readAnswers(state.root, state.projectPath);
+    lines.push(`Answers: ${answers.records.length}`);
   } else {
     lines.push("No records are written while the store is off.");
   }
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
-async function openBrowser(ctx: any, state: any, scope: string) {
+async function openBrowser(ctx: any, state: any) {
   if (!ctx.hasUI || ctx.mode !== "tui" || typeof ctx.ui?.custom !== "function") {
     ctx.ui.notify("pi-questions: The /questions browser requires interactive mode UI.", "warning");
     return;
   }
-  const initialData = await loadBrowserData(state, scope);
+  const initialData = await loadBrowserData(state);
   const result: any = await ctx.ui.custom((tui: any, theme: any, _keybindings: any, done: (value: any) => void) =>
     createBrowserComponent({
       tui,
       theme,
       done,
       state,
-      scope,
       initialData,
-      reload: (nextScope: string) => loadBrowserData(state, nextScope),
+      reload: () => loadBrowserData(state),
     }));
   for (const note of result?.notes ?? []) ctx.ui.notify(note, "info");
 }
@@ -465,22 +425,17 @@ async function openBrowser(ctx: any, state: any, scope: string) {
 export async function runQuestionsCommand(args: string, ctx: any) {
   try {
     const tokens = String(args ?? "").trim().split(/\s+/).filter(Boolean);
-    let scope = "project";
-    if (tokens[0] === "user") {
-      scope = "user";
-      tokens.shift();
-    }
     const action = tokens.shift() ?? "menu";
     const state = await resolveStoreState(ctx);
 
     if (action === "status") {
-      await showStatus(ctx, state, scope);
+      await showStatus(ctx, state);
       return;
     }
 
     if (!requireEnabled(ctx, state)) return;
-    if (action === "menu") return openBrowser(ctx, state, scope);
-    ctx.ui.notify("Usage: /questions [user] [status]", "info");
+    if (action === "menu") return openBrowser(ctx, state);
+    ctx.ui.notify("Usage: /questions [status]", "info");
   } catch (error) {
     ctx.ui.notify(`pi-questions: ${(error as Error).message}`, "error");
   }

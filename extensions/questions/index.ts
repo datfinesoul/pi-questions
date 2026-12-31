@@ -3,10 +3,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { AskUserQuestionMode, AskUserQuestionResultDetails } from "./types.ts";
-import { askText, askChoice, type ScopeState } from "./ui.ts";
+import { askText, askChoice } from "./ui.ts";
 import { normalizeOptions, getOtherLabel, cancelledResult, unavailableResult, buildResult, withUILock } from "../../src/questions.ts";
 import { CONTEXT_FRAME_GUIDELINE, CONFIRMATION_GUIDELINES, installRuleBlock, readConfig, writeConfig } from "../../src/decision-rule.ts";
-import { normalizeScope, recordQuestionResult, resolveStoreState } from "../../src/answer-store.ts";
+import { recordQuestionResult, resolveStoreState } from "../../src/answer-store.ts";
 import { registerQuestionHistory, syncQuestionHistoryTool } from "./history.ts";
 import { runQuestionsCommand } from "./command.ts";
 import { offerDecisionRule, offerAnswerStore } from "../../src/startup-offer.ts";
@@ -132,7 +132,7 @@ function captureContextMessage(ctx: any): string | undefined {
 	return undefined;
 }
 
-async function recordResult(ctx: any, params: any, result: any, selectedScope: "project" | "user" = normalizeScope(params.scope), contextMessage?: string) {
+async function recordResult(ctx: any, params: any, result: any, contextMessage?: string) {
 	if (result?.details?.status !== "answered") return result;
 	try {
 		const state = await resolveStoreState(ctx);
@@ -143,7 +143,6 @@ async function recordResult(ctx: any, params: any, result: any, selectedScope: "
 		await recordQuestionResult({
 			root: state.root,
 			projectPath: state.projectPath,
-			scope: selectedScope,
 			details: result.details,
 			options: normalizeOptions(params.options),
 			sessionId,
@@ -175,11 +174,6 @@ const AskUserQuestionParams = Type.Object({
 			description: "Set to true to allow multiple answers to be selected for a question.",
 		}),
 	),
-	scope: Type.Optional(
-		Type.String({
-			description: 'Record the answer in the "project" store or the "user" store. Default "project". Use "user" only for a lasting preference that applies across projects.',
-		}),
-	),
 });
 
 import { registerConfigurationGuidance } from "../../src/configuration-guidance.ts";
@@ -191,7 +185,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
   pi.registerCommand("questions", {
     description: "Browse saved question answers",
     getArgumentCompletions(prefix: string) {
-      const choices = ["status", "user"];
+      const choices = ["status"];
       return choices.filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
     },
     handler: (args, ctx) => runQuestionsCommand(args, ctx),
@@ -223,7 +217,6 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			'A choice question always offers custom text: the [Feedback] row in single-select and the [Other] row in multi-select.',
 			'For a single-select question, the user can select one option, custom text, or both together.',
 			"Use multiSelect: true when options are independent and any combination can be valid. Keep options as distinct answers; do not fold their combinations into additional options.",
-			'Set scope to "user" only for a lasting preference that applies across projects. Otherwise leave scope as "project".',
 			"Express related decisions as separate options in one multi-select, or as separate questions in separate calls. Do not pre-combine decision dimensions into options.",
 			'Present neutral options and let the user analyze them. Do not mark or order options by preference. In the context message and details, state only facts: applicable project rules, constraints, and what each option changes.',
 			"Use reasonable defaults for minor choices. Ask when an assumption would materially affect correctness, scope, safety, or user intent.",
@@ -237,42 +230,32 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			const options = normalizeOptions(params.options);
 			const context = params.details?.trim() || undefined;
 			const mode: AskUserQuestionMode = options.length === 0 ? "text" : params.multiSelect ? "multi-select" : "single-select";
-			const scopeState: ScopeState = { scope: normalizeScope(params.scope) };
-			let storeEnabled = false;
-			try {
-				const state = await resolveStoreState(ctx);
-				storeEnabled = Boolean(state.enabled && state.projectPath);
-			} catch {
-				storeEnabled = false;
-			}
-			const dialogScopeState = storeEnabled ? scopeState : undefined;
-
 			if (signal?.aborted) {
-				return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
+				return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 			}
 
 			if (!ctx.hasUI || ctx.mode !== "tui") {
-				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context), scopeState.scope, contextMessage);
+				return recordResult(ctx, params, unavailableResult(params.question, mode, "ask_user_question requires interactive mode UI", context), contextMessage);
 			}
 
 			return withUILock(async () => {
 				// Calls can be aborted while another tool holds the shared UI lock.
-				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
+				if (signal?.aborted) return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 				if (mode === "text") {
-					const answer = await askText(ctx, params.question, context, signal, dialogScopeState);
+					const answer = await askText(ctx, params.question, context, signal);
 					if (answer === undefined) {
-						return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
+						return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 					}
 					return recordResult(ctx, params, buildResult(params.question, context, mode, [
 						{ type: "text", label: answer.trim(), value: answer.trim() },
-					]), scopeState.scope, contextMessage);
+					]), contextMessage);
 				}
 
-				const answers = await askChoice(ctx, params.question, context, options, mode, signal, dialogScopeState);
+				const answers = await askChoice(ctx, params.question, context, options, mode, signal);
 				if (!answers) {
-					return recordResult(ctx, params, cancelledResult(params.question, mode, context), scopeState.scope, contextMessage);
+					return recordResult(ctx, params, cancelledResult(params.question, mode, context), contextMessage);
 				}
-				return recordResult(ctx, params, buildResult(params.question, context, mode, answers), scopeState.scope, contextMessage);
+				return recordResult(ctx, params, buildResult(params.question, context, mode, answers), contextMessage);
 			});
 		},
 

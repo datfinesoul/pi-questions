@@ -6,12 +6,9 @@ import { readConfig } from "./decision-rule.ts";
 
 export const ANSWER_STORE_VERSION = 2;
 
-export type AnswerStoreScope = "project" | "user";
-
 export interface AnswerRecordInput {
   root: string;
   projectPath: string;
-  scope: AnswerStoreScope;
   details: any;
   options?: any[];
   sessionId?: string | null;
@@ -23,14 +20,9 @@ export interface AnswerRecordInput {
 export interface DeleteRecordInput {
   root: string;
   projectPath: string;
-  scope: AnswerStoreScope;
   recordId: string;
   timestamp?: string;
   id?: string;
-}
-
-export function normalizeScope(value: unknown): AnswerStoreScope {
-  return value === "user" ? "user" : "project";
 }
 
 export function answerStoreRoot(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
@@ -55,10 +47,8 @@ export function projectDir(root: string, projectPath: string): string {
   return join(root, "projects", projectHash(projectPath));
 }
 
-export function answersPath(root: string, projectPath: string, scope: AnswerStoreScope): string {
-  return scope === "user"
-    ? join(root, "user", "answers.jsonl")
-    : join(projectDir(root, projectPath), "answers.jsonl");
+export function answersPath(root: string, projectPath: string): string {
+  return join(projectDir(root, projectPath), "answers.jsonl");
 }
 
 async function appendJsonl(path: string, record: Record<string, unknown>): Promise<void> {
@@ -91,7 +81,6 @@ export async function readJsonl(path: string): Promise<{ records: any[]; invalid
 
 export function createAnswerRecord(input: {
   projectPath: string;
-  scope: AnswerStoreScope;
   details: any;
   options?: any[];
   sessionId?: string | null;
@@ -105,7 +94,6 @@ export function createAnswerRecord(input: {
     id: input.id ?? `q_${randomUUID()}`,
     timestamp: input.timestamp ?? new Date().toISOString(),
     sessionId: input.sessionId ?? null,
-    scope: input.scope,
     projectPath: input.projectPath,
     status: details.status,
     question: details.question,
@@ -126,7 +114,7 @@ export function createAnswerRecord(input: {
 export async function recordQuestionResult(input: AnswerRecordInput) {
   if (input.details?.status !== "answered") return null;
   const record = createAnswerRecord(input);
-  const path = answersPath(input.root, input.projectPath, input.scope);
+  const path = answersPath(input.root, input.projectPath);
   await appendJsonl(path, record);
   return { path, record };
 }
@@ -147,25 +135,24 @@ function tombstoneRecord(input: DeleteRecordInput, deletedRecordId: string) {
     version: ANSWER_STORE_VERSION,
     id: input.id ?? `x_${randomUUID()}`,
     timestamp: input.timestamp ?? new Date().toISOString(),
-    scope: input.scope,
     projectPath: input.projectPath,
     deletedRecordId,
   };
 }
 
 export async function deleteRecord(input: DeleteRecordInput) {
-  const answers = await readAnswers(input.root, input.projectPath, input.scope);
+  const answers = await readAnswers(input.root, input.projectPath);
   if (!answers.records.some((record) => record.id === input.recordId)) {
-    throw new Error(`Record ${input.recordId} was not found in the ${input.scope} store.`);
+    throw new Error(`Record ${input.recordId} was not found in the answer store.`);
   }
   const marker = tombstoneRecord(input, input.recordId);
-  const path = answersPath(input.root, input.projectPath, input.scope);
+  const path = answersPath(input.root, input.projectPath);
   await appendJsonl(path, marker);
   return { path, record: marker };
 }
 
-export async function readAnswers(root: string, projectPath: string, scope: AnswerStoreScope) {
-  const { records, invalid } = await readJsonl(answersPath(root, projectPath, scope));
+export async function readAnswers(root: string, projectPath: string) {
+  const { records, invalid } = await readJsonl(answersPath(root, projectPath));
   return { records: visibleRecords(records), invalid };
 }
 
@@ -221,7 +208,6 @@ export function summarizeRecord(entry: any, full = false) {
       ...base,
       version: raw.version,
       sessionId: raw.sessionId,
-      scope: raw.scope,
       projectPath: raw.projectPath,
       ...(raw.details !== undefined ? { details: raw.details } : {}),
       ...(raw.contextMessage !== undefined ? { contextMessage: raw.contextMessage } : {}),
@@ -235,13 +221,12 @@ export function summarizeRecord(entry: any, full = false) {
 export async function queryHistory(input: {
   root: string;
   projectPath: string;
-  scope: AnswerStoreScope;
   query?: string;
   offset?: number;
   limit?: number;
   recordId?: string;
 }) {
-  const answers = await readAnswers(input.root, input.projectPath, input.scope);
+  const answers = await readAnswers(input.root, input.projectPath);
 
   if (input.recordId) {
     const match = answers.records.find((record) => record.id === input.recordId);

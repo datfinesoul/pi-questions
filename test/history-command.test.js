@@ -96,7 +96,6 @@ async function record(cwd, id, question, timestamp, answers, contextMessage) {
   return recordQuestionResult({
     root,
     projectPath,
-    scope: "project",
     id,
     timestamp,
     details: {
@@ -150,7 +149,7 @@ test("questions command reports invalid configuration and missing trust", async 
     usageHost.ctx.hasUI = true;
     usageHost.ctx.ui.custom = () => Promise.resolve({});
     await command.handler("curated", usageHost.ctx);
-    assert.match(usageHost.notes.at(-1).message, /Usage: \/questions \[user\] \[status\]/);
+    assert.match(usageHost.notes.at(-1).message, /Usage: \/questions \[status\]/);
   });
 });
 
@@ -170,20 +169,19 @@ test("browser previews records and deletes with confirmation by appending a tomb
     let view = browser.render();
     assert.ok(view.split("\n")[0].startsWith("─"));
     assert.ok(view.split("\n").at(-1).startsWith("─"));
-    assert.match(view, /Questions — project · 2 answers/);
+    assert.match(view, /Questions — 2 answers/);
     assert.match(view, /> 2026-12-29 Second\?$/m);
     assert.doesNotMatch(view, /Answer for Second/);
     assert.match(view, /→ preview/);
     assert.match(view, /d delete/);
-    assert.doesNotMatch(view, /Tab|curated|export|◆/);
-    assert.ok(view.split("\n").some((line) => line.startsWith("🏠[F1] ")));
+    assert.doesNotMatch(view, /Tab|curated|export|◆|\[F1\]/);
 
     // Move to q1 and open its preview; the full question and answer show.
     await browser.keys("down");
     assert.match(browser.render(), /> .*First\?/);
     await browser.keys("right");
     view = browser.render();
-    assert.match(view, /Preview — project · 2026-12-29 00:00/);
+    assert.match(view, /Preview — 2026-12-29 00:00/);
     assert.match(view, /Context\n {2}First context text\./);
     assert.ok(view.indexOf("Context\n") < view.indexOf("\nQuestion\n"));
     assert.match(view, /Question\n {2}First\?/);
@@ -197,7 +195,7 @@ test("browser previews records and deletes with confirmation by appending a tomb
     assert.match(browser.render(), /^ Delete record\?$/m);
     assert.match(browser.render(), /delete marker/);
     await browser.keys("escape");
-    assert.match(browser.render(), /Preview — project/);
+    assert.match(browser.render(), /Preview — 2026-12-29 00:00/);
     await browser.keys("escape");
     assert.match(browser.render(), /> .*First\?/);
 
@@ -205,23 +203,23 @@ test("browser previews records and deletes with confirmation by appending a tomb
     await browser.keys("d");
     await browser.keys("escape");
     assert.match(browser.render(), /> .*First\?/);
-    assert.equal((await readAnswers(root, projectPath, "project")).records.length, 2);
+    assert.equal((await readAnswers(root, projectPath)).records.length, 2);
     await browser.keys("d", "enter");
     assert.match(browser.render(), /Deleted question q1\./);
-    assert.match(browser.render(), /Questions — project · 1 answer/);
+    assert.match(browser.render(), /Questions — 1 answer/);
     assert.doesNotMatch(browser.render(), /First\?/);
-    assert.deepEqual((await readAnswers(root, projectPath, "project")).records.map((entry) => entry.id), ["q2"]);
+    assert.deepEqual((await readAnswers(root, projectPath)).records.map((entry) => entry.id), ["q2"]);
 
     // The file keeps the record and the delete marker.
-    const text = await readFile(answersPath(root, projectPath, "project"), "utf8");
+    const text = await readFile(answersPath(root, projectPath), "utf8");
     assert.match(text, /"id":"q1"/);
     assert.match(text, /"deletedRecordId":"q1"/);
 
     // Status shows visible answers only.
     const statusHost = host(cwd);
     await commands.get("questions").handler("status", statusHost.ctx);
-    assert.match(statusHost.notes.at(-1).message, /Project answers: 1/);
-    assert.match(statusHost.notes.at(-1).message, /User answers: 0/);
+    assert.match(statusHost.notes.at(-1).message, /Answers: 1/);
+    assert.doesNotMatch(statusHost.notes.at(-1).message, /Scope:|User answers/);
 
     await browser.keys("escape");
     await browser.done;
@@ -255,50 +253,8 @@ test("browser search filters live, help overlays, and Escape unwinds levels", as
     await browser.keys("?");
     assert.match(browser.render(), /d opens a delete confirmation/);
     await browser.keys("escape");
-    assert.match(browser.render(), /Questions — project · 3 answers/);
+    assert.match(browser.render(), /Questions — 3 answers/);
 
-    await browser.keys("escape");
-    await browser.done;
-    assert.equal(browser.notes.length, 0);
-  });
-});
-
-test("browser handles the user scope", async () => {
-  const dataRoot = await tempDir("pi-questions-command-data-");
-  await withDataRoot(dataRoot, async () => {
-    const cwd = await projectWithConfig({ decisionRule: "off", answerStore: "on" });
-    const root = answerStoreRoot();
-    const projectPath = await realpath(cwd);
-    await recordQuestionResult({
-      root,
-      projectPath,
-      scope: "user",
-      id: "q_user",
-      timestamp: "2026-12-29T00:00:01.000Z",
-      details: { status: "answered", question: "Global preference?", mode: "text", answers: [{ type: "text", label: "Dark", value: "Dark" }] },
-    });
-    assert.equal((await readAnswers(root, projectPath, "project")).records.length, 0);
-    assert.equal((await readAnswers(root, projectPath, "user")).records.length, 1);
-    const { commands } = await loadExtension();
-
-    const statusHost = host(cwd);
-    await commands.get("questions").handler("user status", statusHost.ctx);
-    assert.match(statusHost.notes.at(-1).message, /Scope: user/);
-    assert.match(statusHost.notes.at(-1).message, /User answers: 1/);
-
-    const browser = await startBrowser(cwd, commands, "user");
-    assert.match(browser.render(), /Questions — user · 1 answer/);
-    assert.match(browser.render(), /Global preference\?/);
-    assert.ok(browser.render().split("\n").some((line) => line.startsWith("👤[F1] ")));
-    // F1 switches the list to the other store and back.
-    await browser.keys("f1");
-    assert.match(browser.render(), /Questions — project · 0 answers/);
-    assert.match(browser.render(), /Now showing project answers\./);
-    assert.match(browser.render(), /No project answers recorded yet/);
-    assert.doesNotMatch(browser.render(), /Global preference\?/);
-    await browser.keys("f1");
-    assert.match(browser.render(), /Questions — user · 1 answer/);
-    assert.match(browser.render(), /Global preference\?/);
     await browser.keys("escape");
     await browser.done;
     assert.equal(browser.notes.length, 0);
@@ -317,15 +273,15 @@ test("browser deletes the previewed record and returns to the list", async () =>
 
     const browser = await startBrowser(cwd, commands, "");
     await browser.keys("right");
-    assert.match(browser.render(), /Preview — project/);
+    assert.match(browser.render(), /Preview — 2026-12-29 00:00/);
     await browser.keys("d");
     assert.match(browser.render(), /^ Delete record\?$/m);
     await browser.keys("enter");
     const view = browser.render();
     assert.match(view, /Deleted question q2\./);
-    assert.match(view, /Questions — project · 1 answer/);
-    assert.doesNotMatch(view, /Preview — project|Second\?/);
-    assert.deepEqual((await readAnswers(root, projectPath, "project")).records.map((entry) => entry.id), ["q1"]);
+    assert.match(view, /Questions — 1 answer/);
+    assert.doesNotMatch(view, /Preview — |Second\?/);
+    assert.deepEqual((await readAnswers(root, projectPath)).records.map((entry) => entry.id), ["q1"]);
     await browser.keys("escape");
     await browser.done;
     assert.match(browser.notes.at(-1).message, /Deleted question q2\./);
@@ -375,7 +331,7 @@ test("browser hides deleted records and non-answered lines left in the file", as
     const { commands } = await loadExtension();
     await record(cwd, "q1", "First?", "2026-12-29T00:00:01.000Z");
     await record(cwd, "q2", "Second?", "2026-12-29T00:00:02.000Z");
-    const path = answersPath(root, projectPath, "project");
+    const path = answersPath(root, projectPath);
     await writeFile(path, [
       await readFile(path, "utf8"),
       `${JSON.stringify({ version: 1, id: "q_cancelled", timestamp: "2026-12-29T00:00:03.000Z", status: "cancelled", question: "Cancelled question?", mode: "text", answers: [] })}\n`,
@@ -384,7 +340,7 @@ test("browser hides deleted records and non-answered lines left in the file", as
 
     const browser = await startBrowser(cwd, commands, "");
     const view = browser.render();
-    assert.match(view, /Questions — project · 1 answer/);
+    assert.match(view, /Questions — 1 answer/);
     assert.match(view, /Second\?/);
     assert.doesNotMatch(view, /First\?|Cancelled question\?/);
     await browser.keys("escape");

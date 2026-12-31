@@ -8,10 +8,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- Add an opt-in answer store in the user data directory. It records answered question results in append-only JSONL logs for project and user scopes, with the framed context message when the model sends one. Cancelled and unavailable results are not recorded.
+- Add an opt-in answer store in the user data directory. It records answered question results in an append-only JSONL log for the project, with the framed context message when the model sends one. Cancelled and unavailable results are not recorded.
 - Add the read-only `question_history` tool, available while the store is on, for summaries, filtered queries, offset paging, and full record lookup. The tool hides deleted records.
 - Add the `/questions` command to browse and delete saved answers. The browser searches as you type, shows the full question, answer, and captured context when present, and asks for confirmation before it hides a record.
-- Add the optional `scope` argument to `ask_user_question`, with a store icon and F1 hint in the dialog footer while the store is on. F1 switches scope before submitting.
 - Add a startup offer to turn on the answer store. It selects No first and takes effect in the startup session.
 
 ### Changed

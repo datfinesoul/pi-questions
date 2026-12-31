@@ -74,7 +74,6 @@ Tool arguments:
 | `details` | Optional context the user must see while the dialog is open. Longer context belongs in the message before the call. |
 | `options` | Optional list of `{ label, value?, description? }` objects. Omit it or use an empty list for text input. |
 | `multiSelect` | Set to `true` to permit multiple choices. It has no effect without options. |
-| `scope` | Optional answer store scope: `"project"` or `"user"`. Default `"project"`. It has no effect while the answer store is off. |
 
 Option labels, values, and descriptions lose surrounding whitespace. A missing or blank value defaults to its label. Blank labels are omitted. Choice lists always include the custom row, numbered after the last option and shown in square brackets: `[Feedback]` in single-select and `[Other]` in multi-select. If a supplied option has that same name, the row becomes `[Feedback (custom)]` or `[Other (custom)]`. A single-select answer can contain one option and custom text.
 
@@ -141,22 +140,20 @@ The answer store is off by default. The startup offer selects No first, so Enter
 }
 ```
 
-The extension records each answered result without a model turn or a model file edit. It does not record cancelled or unavailable results. A store write failure shows a warning and does not change the tool result. The extension records only when the project is trusted. When the store is on, each question dialog shows a store icon and a `[F1]` hint at the bottom left of the footer. The icon is `🏠` for project scope and `👤` for user scope. The project scope is the default. Press F1 to switch the scope before submitting.
+The extension records each answered result without a model turn or a model file edit. It does not record cancelled or unavailable results. A store write failure shows a warning and does not change the tool result. The extension records only when the project is trusted.
 
 The base directory is `$XDG_DATA_HOME/pi-questions` when `XDG_DATA_HOME` is an absolute path. Otherwise it is `~/.local/share/pi-questions`. The project path is the canonical working directory with symlinks resolved. The directory name uses a SHA-256 hash of that path.
 
 ```text
 pi-questions/
-├── projects/
-│   └── <project-hash>/
-│       └── answers.jsonl
-└── user/
-    └── answers.jsonl
+└── projects/
+    └── <project-hash>/
+        └── answers.jsonl
 ```
 
-Each answer record is one JSON object on one line. It contains the schema version, record id, timestamp, session id, scope, canonical project path, status, question, optional details, mode, shown options, and answers. When the model sends the framed context message before the call, the record also stores its plain text as `contextMessage`. The extension captures it at call time from the nearest assistant message on the session branch. Records written before this capture have no `contextMessage`. The `scope` argument writes an answer to the project log or the user log. A delete marker is one more JSON line. It contains `deletedRecordId` and names the hidden record.
+Each answer record is one JSON object on one line. It contains the schema version, record id, timestamp, session id, canonical project path, status, question, optional details, mode, shown options, and answers. When the model sends the framed context message before the call, the record also stores its plain text as `contextMessage`. The extension captures it at call time from the nearest assistant message on the session branch. Records written before this capture have no `contextMessage`. A delete marker is one more JSON line. It contains `deletedRecordId` and names the hidden record.
 
-The extension exposes the read-only `question_history` tool only when the store is on. The tool reads visible answers and hides deleted records. It returns compact summaries by default. It returns full details only for a requested record id. It supports `scope`, `query`, `offset`, `limit` from 1 to 20, and `recordId`. A summary result includes the total match count and a `hasMore` flag. Use `offset` to read the next page. The extension does not add the store to the model prompt. Use the tool instead of the store files. The files keep deleted records and delete markers.
+The extension exposes the read-only `question_history` tool only when the store is on. The tool reads visible answers and hides deleted records. It returns compact summaries by default. It returns full details only for a requested record id. It supports `query`, `offset`, `limit` from 1 to 20, and `recordId`. A summary result includes the total match count and a `hasMore` flag. Use `offset` to read the next page. The extension does not add the store to the model prompt. Use the tool instead of the store files. The files keep deleted records and delete markers.
 
 #### Browse and delete
 
@@ -165,10 +162,9 @@ Use the human `/questions` command to browse and delete saved answers. The model
 | Command | Behavior |
 | --- | --- |
 | `/questions` | Open the questions browser. |
-| `/questions status` | Show the setting, store directory, project path, and record counts. |
-| `/questions user ...` | Run the same action for the user scope. |
+| `/questions status` | Show the setting, store directory, project path, and record count. |
 
-The browser shows the question in each row. Open a preview to read the answer. The browser lists visible answers only and does not show deleted records. Press Right arrow or Enter to open a full preview of the selected record. A preview shows the captured context message above the question when the record has one. Press F1 to switch between project and user answers. Press `d` to delete the selected record. The browser asks for confirmation first. Deletion appends a marker to the store. The browser, the history tool, and status counts hide that record. The store file keeps the record and the marker. Press `/` to search the question, details, options, and answers as you type. Press `?` to show all keys. Press Escape to go back, clear the search, or close the browser. The browser stays open after a deletion.
+The browser shows the question in each row. Open a preview to read the answer. The browser lists visible answers only and does not show deleted records. Press Right arrow or Enter to open a full preview of the selected record. A preview shows the captured context message above the question when the record has one. Press `d` to delete the selected record. The browser asks for confirmation first. Deletion appends a marker to the store. The browser, the history tool, and status counts hide that record. The store file keeps the record and the marker. Press `/` to search the question, details, options, and answers as you type. Press `?` to show all keys. Press Escape to go back, clear the search, or close the browser. The browser stays open after a deletion.
 
 The store keeps one visible set of answers. The extension writes no project documents. Deletion never rewrites the store file. Use the manual cleanup step below to remove hidden records.
 
@@ -182,7 +178,7 @@ mv answers.jsonl.compact answers.jsonl
 chmod 600 answers.jsonl
 ```
 
-Run the command for each `answers.jsonl` that you want to clean: in the project directory and in the `user` directory. Do not remove only the marker lines. The deleted records then become visible again. If `jq` reports an error, a line is not JSON. The original file stays unchanged. Remove the malformed lines first, or leave the file unchanged.
+Run the command for the project `answers.jsonl` that you want to clean. Do not remove only the marker lines. The deleted records then become visible again. If `jq` reports an error, a line is not JSON. The original file stays unchanged. Remove the malformed lines first, or leave the file unchanged.
 
 ### The rule block
 
